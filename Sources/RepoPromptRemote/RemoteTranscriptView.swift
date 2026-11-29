@@ -1352,8 +1352,8 @@ private struct RemoteActivityDetailsView: View {
     var body: some View {
         if let exchange = item.detail?.questionExchange {
             RemoteRecordedQuestionDetails(exchange: exchange)
-        } else if let detail = item.detail, let preview = detail.diffPreview {
-            RemoteToolDiffPreviewView(preview: preview, detail: detail)
+        } else if let diff = RemoteRecordedToolDiff(item: item) {
+            RemoteToolDiffPreviewView(preview: diff.preview, detail: item.detail, summary: diff.summary)
         } else if RemoteTranscriptPresentation.isAskUserTool(item.toolName),
                   RemoteToolActivityState(item) == .completed,
                   item.detail != nil || item.detailText != nil
@@ -1381,11 +1381,16 @@ private struct RemoteActivityDetailsView: View {
 
 private struct RemoteToolDiffPreviewView: View {
     let preview: RemoteTranscriptDiffPreview
-    let detail: RemoteTranscriptDetail
+    let detail: RemoteTranscriptDetail?
+    let summary: RemoteTranscriptDiffSummary?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if preview.isTruncated {
+            if let summary {
+                Text(RemoteTranscriptPresentation.diffSummaryText(summary))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            } else if preview.isTruncated {
                 Label("Partial diff preview", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
             }
@@ -1404,7 +1409,7 @@ private struct RemoteToolDiffPreviewView: View {
                     }
                 }
             }
-            if detail.resultJSON != nil {
+            if let detail, detail.resultJSON != nil {
                 DisclosureGroup("Raw result") {
                     RemoteToolDetails(detail: detail, kind: nil, showsSummary: false, summaryOnly: false)
                 }

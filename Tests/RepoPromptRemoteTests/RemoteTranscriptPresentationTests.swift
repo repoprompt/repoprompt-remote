@@ -163,6 +163,43 @@ final class RemoteTranscriptPresentationTests: XCTestCase {
         XCTAssertNil(diff.detail)
     }
 
+    func testLegacyGitDiffPreservesRecordedTotalsAndHunks() throws {
+        let result = #"{"op":"diff","diff":{"totals":{"files":1,"insertions":20,"deletions":8},"files":[{"path":"docs/My File.md","insertions":20,"deletions":8,"hunks":[{"header":"@@ -1 +1 @@","patch":"-old\n+new"}]}],"truncated":true}}"#
+        let diff = try XCTUnwrap(recordedDiff(tool: "mcp__RepoPromptCE__git", result: result))
+        XCTAssertEqual(diff.summary.map(RemoteTranscriptPresentation.diffSummaryText), "docs/My File.md  +20 −8 · Partial")
+        XCTAssertEqual(diff.preview, .init(files: [
+            .init(path: "docs/My File.md", additions: 20, deletions: 8, patch: "@@ -1 +1 @@\n-old\n+new")
+        ], isTruncated: true))
+    }
+
+    func testLegacyApplyEditsCountsChangedLinesThatLookLikeFileHeaders() throws {
+        let result = #"{"unified_diff":"--- a//workspace/README.md\n+++ b//workspace/README.md\n@@ -1 +1,2 @@\n--- erased\n+++ inserted\n+new line\n\\ No newline at end of file"}"#
+        let diff = try XCTUnwrap(recordedDiff(tool: "apply_edits", result: result))
+        XCTAssertEqual(diff.summary.map(RemoteTranscriptPresentation.diffSummaryText), "README.md  +2 −1")
+    }
+
+    func testLegacyGitMarkdownKeepsFencedFilePatchesSeparate() throws {
+        let result = #"""
+        {"content":[{"type":"text","text":"## Git Diff\n### Patches\n#### `a.md`\n```diff\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-old\n+new\n```\n#### `b.md`\n```diff\n@@ -1 +1,2 @@\n same\n+new\n```"}]}
+        """#
+        let diff = try XCTUnwrap(recordedDiff(tool: "git", result: result))
+        XCTAssertEqual(diff.summary.map(RemoteTranscriptPresentation.diffSummaryText), "2 files  +2 −1")
+        XCTAssertEqual(diff.preview.files.map(\.path), ["a.md", "b.md"])
+    }
+
+    func testLegacyGitDiffPreservesSummaryOnlyResultsAndSkipsOtherOperations() throws {
+        let summary = #"{"op":"diff","diff":{"totals":{"files":3,"insertions":9,"deletions":2}}}"#
+        let diff = try XCTUnwrap(recordedDiff(tool: "git", result: summary))
+        XCTAssertEqual(diff.summary.map(RemoteTranscriptPresentation.diffSummaryText), "3 files  +9 −2")
+        XCTAssertTrue(diff.preview.files.isEmpty)
+        XCTAssertNil(recordedDiff(tool: "git", result: #"{"op":"status"}"#))
+        XCTAssertNil(recordedDiff(tool: "apply_edits", result: #"{"edits_applied":1}"#))
+    }
+
+    private func recordedDiff(tool: String, result: String) -> RemoteRecordedToolDiff? {
+        RemoteRecordedToolDiff(item: item(kind: .activity, role: "tool", tool: tool, detail: .init(resultJSON: result)))
+    }
+
     func testMarkdownParserSeparatesHeadingsParagraphsAndLists() {
         let markdown = """
         # Status
@@ -300,7 +337,8 @@ final class RemoteTranscriptPresentationTests: XCTestCase {
         tool: String? = nil,
         status: String? = nil,
         text: String = "Visible text",
-        diffSummary: RemoteTranscriptDiffSummary? = nil
+        diffSummary: RemoteTranscriptDiffSummary? = nil,
+        detail: RemoteTranscriptDetail? = nil
     ) -> RemoteTranscriptItem {
         RemoteTranscriptItem(
             id: UUID(),
@@ -314,6 +352,7 @@ final class RemoteTranscriptPresentationTests: XCTestCase {
             toolName: tool,
             toolStatus: status,
             detailAvailable: tool != nil,
+            detail: detail,
             diffSummary: diffSummary
         )
     }

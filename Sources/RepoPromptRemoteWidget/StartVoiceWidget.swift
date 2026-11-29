@@ -4,8 +4,8 @@ import WidgetKit
 @main
 struct StartVoiceWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "RepoPromptRemote.StartVoice", provider: StartVoiceTimelineProvider()) { _ in
-            StartVoiceWidgetView()
+        StaticConfiguration(kind: WorkspaceVoiceWidgetSelection.kind, provider: StartVoiceTimelineProvider()) { entry in
+            StartVoiceWidgetView(workspaceName: entry.workspaceName)
                 .widgetURL(WorkspaceVoiceLaunchLink.url)
                 .containerBackground(for: .widget) {
                     Color(red: 0.12, green: 0.12, blue: 0.11)
@@ -19,23 +19,29 @@ struct StartVoiceWidget: Widget {
 
 private struct StartVoiceEntry: TimelineEntry {
     let date: Date
+    let workspaceName: String?
 }
 
 private struct StartVoiceTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> StartVoiceEntry {
-        .init(date: .now)
+        .init(date: .now, workspaceName: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (StartVoiceEntry) -> Void) {
-        completion(.init(date: .now))
+        completion(currentEntry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<StartVoiceEntry>) -> Void) {
-        completion(Timeline(entries: [StartVoiceEntry(date: .now)], policy: .never))
+        completion(Timeline(entries: [currentEntry()], policy: .never))
+    }
+
+    private func currentEntry() -> StartVoiceEntry {
+        .init(date: .now, workspaceName: WorkspaceVoiceWidgetSelection.load().workspaceName)
     }
 }
 
 private struct StartVoiceWidgetView: View {
+    let workspaceName: String?
     private let orange = Color(red: 0.91, green: 0.38, blue: 0.13)
 
     var body: some View {
@@ -56,10 +62,10 @@ private struct StartVoiceWidgetView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
 
-            Label("Selected workspace", systemImage: "folder")
+            Label(workspaceName ?? String(localized: "Choose a workspace"), systemImage: "folder")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.72))
-                .lineLimit(1)
+                .lineLimit(2)
                 .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

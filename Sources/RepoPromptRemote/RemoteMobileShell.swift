@@ -35,6 +35,11 @@ struct RemoteMobileShell: View {
         return model.workspaces.first(where: { $0.workspaceID == selectedWorkspaceID }) ?? preferredWorkspace
     }
 
+    private var voiceWidgetSelection: WorkspaceVoiceWidgetSelection? {
+        guard model.snapshot != nil else { return nil }
+        return .init(workspaceName: selectedWorkspace?.name)
+    }
+
     private var chats: [RemoteChatListItem] {
         guard let workspaceID = selectedWorkspace?.workspaceID else { return [] }
         return model.chatList(for: workspaceID)
@@ -186,6 +191,9 @@ struct RemoteMobileShell: View {
         }
         .onChange(of: selectedWorkspace?.workspaceID, initial: true) { _, workspaceID in
             model.selectHistoryWorkspace(workspaceID)
+        }
+        .onChange(of: voiceWidgetSelection, initial: true) { _, selection in
+            selection?.publishToWidget()
         }
         .onChange(of: history?.entries) { _, _ in
             synchronizeSelection()

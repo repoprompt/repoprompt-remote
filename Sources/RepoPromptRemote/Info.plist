@@ -37,6 +37,8 @@
 	<string>Talk to agents in the selected RepoPrompt workspace.</string>
 	<key>RepoPromptSentryDSN</key>
 	<string>$(REPOPROMPT_SENTRY_DSN)</string>
+	<key>RepoPromptWorkspaceVoiceAppGroup</key>
+	<string>$(REPOPROMPT_APP_GROUP)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

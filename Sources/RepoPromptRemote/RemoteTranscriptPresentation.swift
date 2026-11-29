@@ -378,9 +378,12 @@ enum RemoteMarkdownDocumentParser {
 }
 
 enum RemoteTranscriptPresentation {
+    static func toolNameSuffix(_ name: String?) -> String? {
+        name?.lowercased().split(separator: ".").last?.components(separatedBy: "__").last
+    }
+
     static func isAskUserTool(_ name: String?) -> Bool {
-        let suffix = name?.lowercased().split(separator: ".").last?.components(separatedBy: "__").last
-        return switch suffix {
+        switch toolNameSuffix(name) {
         case "ask_user", "ask_user_question", "askuserquestion": true
         default: false
         }
@@ -475,6 +478,148 @@ enum RemoteTranscriptPresentation {
     }
 }
 
+struct RemoteRecordedToolDiff {
+    let preview: RemoteTranscriptDiffPreview
+    let summary: RemoteTranscriptDiffSummary?
+
+    init?(item: RemoteTranscriptItem) {
+        if let preview = item.detail?.diffPreview {
+            self.preview = preview
+            summary = nil
+            return
+        }
+        guard RemoteToolActivityState(item) != .failed,
+              let tool = RemoteTranscriptPresentation.toolNameSuffix(item.toolName),
+              tool == "git" || tool == "apply_edits" else { return nil }
+
+        for raw in [item.detail?.resultJSON, item.detailText].compactMap({ $0 }) {
+            if raw.utf8.count <= RemoteWireProtocol.maximumEventFrameBytes,
+               let diff = Self.decode(raw, tool: tool, partial: item.summaryOnly) {
+                self = diff
+                return
+            }
+        }
+        return nil
+    }
+
+    private init(files: [RemoteTranscriptDiffPreview.File], totals: [String: Any]? = nil, partial: Bool) {
+        preview = .init(files: files, isTruncated: partial)
+        let count = totals?["files"] as? Int ?? files.count
+        summary = .init(
+            fileCount: count,
+            singleFilePath: count == 1 ? files.first?.path : nil,
+            additions: totals?["insertions"] as? Int ?? Self.total(files.map(\.additions)),
+            deletions: totals?["deletions"] as? Int ?? Self.total(files.map(\.deletions)),
+            isTruncated: partial
+        )
+    }
+
+    private static func total(_ counts: [Int?]) -> Int? {
+        guard !counts.isEmpty else { return nil }
+        var total = 0
+        for count in counts {
+            guard let count, count >= 0 else { return nil }
+            let (sum, overflow) = total.addingReportingOverflow(count)
+            guard !overflow else { return nil }
+            total = sum
+        }
+        return total
+    }
+
+    private static func decode(_ raw: String, tool: String, partial: Bool) -> Self? {
+        let value = try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: [.fragmentsAllowed])
+        let root = value as? [String: Any]
+        let result = root.map(RemoteToolDetailPresentation.structuredResult)
+        if tool == "git", let result, let operation = result["op"] as? String {
+            guard operation == "diff" else { return nil }
+            if let diff = gitDiff(result, partial: partial) { return diff }
+        }
+
+        let blocks = (root?["content"] ?? value) as? [[String: Any]]
+        let output = blocks?.first(where: { $0["type"] as? String == "text" })?["text"] as? String
+        let text = result?["unified_diff"] as? String ?? output ?? (value as? String) ?? raw
+        if text.contains("```") || text.contains("~~~") {
+            let files = fencedFiles(text)
+            if !files.isEmpty { return Self(files: files, partial: partial) }
+        }
+        return unifiedFile(text).map { Self(files: [$0], partial: partial) }
+    }
+
+    private static func gitDiff(_ result: [String: Any], partial: Bool) -> Self? {
+        let direct = result["diff"] as? [String: Any]
+        let repos = result["repos"] as? [[String: Any]] ?? []
+        let diffs = direct.map { [$0] } ?? repos.compactMap { $0["diff"] as? [String: Any] }
+        let files = diffs.flatMap { diff in
+            (diff["files"] as? [[String: Any]] ?? []).compactMap(gitFile)
+        }
+        let aggregate = result["aggregate"] as? [String: Any]
+        let totals = (direct?["totals"] ?? aggregate?["totals"]) as? [String: Any]
+        guard !files.isEmpty || totals?["files"] is Int else { return nil }
+        return Self(files: files, totals: totals, partial: partial || diffs.contains { $0["truncated"] as? Bool == true })
+    }
+
+    private static func gitFile(_ entry: [String: Any]) -> RemoteTranscriptDiffPreview.File? {
+        guard let path = entry["path"] as? String, !path.isEmpty else { return nil }
+        let hunks = (entry["hunks"] as? [[String: Any]] ?? []).compactMap { hunk -> String? in
+            guard let header = hunk["header"] as? String, let patch = hunk["patch"] as? String else { return nil }
+            return "\(header)\n\(patch)"
+        }
+        return .init(path: path, additions: entry["insertions"] as? Int, deletions: entry["deletions"] as? Int,
+                     patch: hunks.isEmpty ? nil : hunks.joined(separator: "\n"))
+    }
+
+    private static func fencedFiles(_ text: String) -> [RemoteTranscriptDiffPreview.File] {
+        var path: String?
+        var files: [RemoteTranscriptDiffPreview.File] = []
+        for block in RemoteMarkdownDocumentParser.parse(text) {
+            switch block {
+            case let .heading(level, text):
+                path = level == 4 && text.hasPrefix("`") && text.hasSuffix("`")
+                    ? String(text.dropFirst().dropLast()) : nil
+            case let .codeBlock(language, patch) where language?.lowercased() == "diff":
+                if let file = unifiedFile(patch) ?? path.flatMap({ patchFile(path: $0, patch: patch) }) {
+                    files.append(file)
+                }
+                path = nil
+            default:
+                break
+            }
+        }
+        return files
+    }
+
+    private static func unifiedFile(_ patch: String) -> RemoteTranscriptDiffPreview.File? {
+        let lines = patch.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard let header = lines.firstIndex(where: { $0.hasPrefix("--- ") }),
+              lines.indices.contains(header + 1), lines[header + 1].hasPrefix("+++ ") else { return nil }
+        let newPath = lines[header + 1].dropFirst(4)
+        let path = newPath == "/dev/null" ? lines[header].dropFirst(4) : newPath
+        let relative = path.hasPrefix("b/") || path.hasPrefix("a/") ? path.dropFirst(2) : path
+        let label = relative.hasPrefix("/") ? relative.split(separator: "/").last ?? relative : relative
+        return patchFile(path: String(label), patch: patch)
+    }
+
+    private static func patchFile(path: String, patch: String) -> RemoteTranscriptDiffPreview.File? {
+        guard !path.isEmpty else { return nil }
+        var foundHunk = false
+        var inHunk = false
+        var additions = 0
+        var deletions = 0
+        for line in patch.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("diff --git ") { inHunk = false }
+            if line.hasPrefix("@@ ") {
+                foundHunk = true
+                inHunk = true
+            } else if inHunk {
+                if line.hasPrefix("+") { additions += 1 }
+                if line.hasPrefix("-") { deletions += 1 }
+            }
+        }
+        guard foundHunk else { return nil }
+        return .init(path: path, additions: additions, deletions: deletions, patch: patch)
+    }
+}
+
 enum RemoteToolActivityState: Int, Equatable {
     case completed, unknown, pending, running, cancelled, warning, failed
 
@@ -516,8 +661,7 @@ enum RemoteToolCardKind: Equatable {
     case read, search, shell, edit
 
     init?(_ toolName: String?) {
-        guard let name = toolName?.lowercased().split(separator: ".").last else { return nil }
-        switch name.components(separatedBy: "__").last {
+        switch RemoteTranscriptPresentation.toolNameSuffix(toolName) {
         case "read", "read_file": self = .read
         case "file_search", "grep", "glob", "list_files": self = .search
         case "bash", "shell", "local_shell", "unified_exec", "exec_command", "run_shell_command": self = .shell
@@ -672,6 +816,10 @@ struct RemoteToolDetailPresentation {
 
     private static func object(_ raw: String?) -> [String: Any]? {
         guard let raw, let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else { return nil }
+        return structuredResult(root)
+    }
+
+    fileprivate static func structuredResult(_ root: [String: Any]) -> [String: Any] {
         if let structured = (root["structuredContent"] ?? root["structured_content"] ?? root["result"]) as? [String: Any] {
             return structured
         }

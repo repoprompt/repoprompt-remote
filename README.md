@@ -76,6 +76,8 @@ open RepoPromptRemote.xcodeproj
 
 In Xcode, select the **RepoPromptRemote** scheme and run it on an iOS Simulator or a connected device. For a physical device, choose your own development team in Signing & Capabilities. If necessary, use a bundle identifier registered to that team in your local build settings; do not commit personal signing or device values.
 
+Enable the `group.com.repoprompt.remote` App Group on both the app and widget identifiers and use development or distribution profiles that include it. For a different registered group, set `REPOPROMPT_APP_GROUP` to that identifier for both targets.
+
 The command-line helpers use the app target’s signing settings. Set `DEVELOPMENT_TEAM` for a per-build override. List connected devices with `xcrun devicectl list devices`, then set `DEVICECTL_DEVICE_ID` when calling `./install-phone.sh`. The build helper accepts an optional `XCODE_DEVICE_ID` for device-specific builds.
 
 SwiftPM downloads the same checksum-pinned Iroh XCFramework used by the desktop fork. Local Rust builds can opt into their generated framework by setting `REPOPROMPT_IROH_USE_LOCAL_ARTIFACT=1` when invoking SwiftPM or Xcode. See the [transport build instructions](Packages/RepoPromptIrohTransport/README.md).
@@ -179,8 +181,8 @@ Third-party components retain their respective licenses. See the [Iroh transport
 
 ## Workspace Voice
 
-Select a workspace in Remote and tap the waveform to start a call. Use the workspace picker switches to keep individual workspaces open on the Mac. The Start Voice widget and app shortcut use the workspace selected in Remote.
+Select a workspace in Remote and tap the waveform to start a call. Use the workspace picker switches to keep individual workspaces open on the Mac. The Start Voice widget shows the workspace selected in Remote. Both the widget and the app shortcut start calls in that workspace.
 
 Choose a voice in **Settings → Workspace Voice → Voice**. Workspace Voice requires Control permission. Mac-wide Codex tool changes require Danger permission.
 
-[Mac setup mockup](docs/mockups/workspace-voice/desktop-setup.png) · [iPhone flow mockup](docs/mockups/workspace-voice/remote-flow.png) · [Home Screen widget mockup](docs/mockups/workspace-voice/ios-widget.png) · [WebRTC license](docs/third-party/webrtc-license.txt)
+[WebRTC license](docs/third-party/webrtc-license.txt)

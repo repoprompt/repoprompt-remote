@@ -18,6 +18,7 @@ settings:
     DEVELOPMENT_TEAM: ""
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "0.1.0"
+    REPOPROMPT_APP_GROUP: group.com.repoprompt.remote
 targets:
   RepoPromptRemote:
     type: application
@@ -38,6 +39,7 @@ targets:
         UIBackgroundModes:
           - audio
         RepoPromptSentryDSN: $(REPOPROMPT_SENTRY_DSN)
+        RepoPromptWorkspaceVoiceAppGroup: $(REPOPROMPT_APP_GROUP)
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -78,6 +80,7 @@ targets:
         CFBundleDisplayName: Start Voice
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RepoPromptWorkspaceVoiceAppGroup: $(REPOPROMPT_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     sources:
@@ -86,6 +89,7 @@ targets:
     settings:
       base:
         APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_ENTITLEMENTS: Sources/RepoPromptRemoteWidget/RepoPromptRemoteWidget.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.repoprompt.remote.workspacevoice
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1,2"

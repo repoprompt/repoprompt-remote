@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 @main
 struct RepoPromptRemoteApp: App {
@@ -32,6 +33,16 @@ struct RepoPromptRemoteApp: App {
                 .onChange(of: model.connectionState) { _, state in
                     if state == .unpaired { voice.end() }
                 }
+                .onChange(of: model.isPaired, initial: true) { _, isPaired in
+                    if !isPaired { WorkspaceVoiceWidgetSelection(workspaceName: nil).publishToWidget() }
+                }
         }
+    }
+}
+
+extension WorkspaceVoiceWidgetSelection {
+    func publishToWidget() {
+        guard (try? saveIfChanged()) == true else { return }
+        WidgetCenter.shared.reloadTimelines(ofKind: Self.kind)
     }
 }
