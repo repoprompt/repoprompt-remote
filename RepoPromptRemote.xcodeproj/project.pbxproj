@@ -38,7 +38,7 @@
 		BE5B62733F425F1DD5E743CC /* RemoteInteractionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BB706F621CCDBC66A5EF89 /* RemoteInteractionCard.swift */; };
 		C0105B52C8025271DE24B21C /* RemoteModelProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09925835CDFE17D38F84BED /* RemoteModelProjectionTests.swift */; };
 		C5A161F78F81D871AB065F63 /* RemoteAttachmentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53671A8EB4D676B03E2D2877 /* RemoteAttachmentPicker.swift */; };
-		D00DF15172DF2E989DEACB6B /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 4BAD712468BE8B87AA709273 /* Sentry */; };
+		D00DF15172DF2E989DEACB6B /* Sentry-Dynamic in Frameworks */ = {isa = PBXBuildFile; productRef = E24CD641550DEDB0858A6D5D /* Sentry-Dynamic */; };
 		D144F36662E90FEF7E0A6AD2 /* RemoteComposerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA02A11352F8A6D7D831BD2A /* RemoteComposerPolicy.swift */; };
 		D4790DF2514AF316255F58C5 /* WorkspaceVoiceWidgetSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FA3D452F144F9A1749887FC /* WorkspaceVoiceWidgetSelection.swift */; };
 		DBB1D67FD174665A93CC5A59 /* WorkspaceVoiceShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB0621E67750873777A942C7 /* WorkspaceVoiceShortcuts.swift */; };
@@ -147,7 +147,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DE88CA30CF7A250B3C7D250D /* RepoPromptRemoteNetworking in Frameworks */,
-				D00DF15172DF2E989DEACB6B /* Sentry in Frameworks */,
+				D00DF15172DF2E989DEACB6B /* Sentry-Dynamic in Frameworks */,
 				6A2853456826BC517B29BC35 /* WebRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -290,6 +290,7 @@
 				1364E91818E961C830BA8C94 /* Resources */,
 				7488E937C32B0471FDF4BBE5 /* Frameworks */,
 				B716633091D2D7A11F5163FF /* Embed Foundation Extensions */,
+				D3257A9B4AFD70B48019B9B5 /* Include framework debug symbols */,
 			);
 			buildRules = (
 			);
@@ -299,7 +300,7 @@
 			name = RepoPromptRemote;
 			packageProductDependencies = (
 				E9FAD3AE0F5E68C6AF231FD1 /* RepoPromptRemoteNetworking */,
-				4BAD712468BE8B87AA709273 /* Sentry */,
+				E24CD641550DEDB0858A6D5D /* Sentry-Dynamic */,
 				F529AEAAE6E8C8DF9A6DE5ED /* WebRTC */,
 			);
 			productName = RepoPromptRemote;
@@ -379,6 +380,32 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		D3257A9B4AFD70B48019B9B5 /* Include framework debug symbols */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/Sentry.framework",
+				"$(BUILT_PRODUCTS_DIR)/Sentry.framework.dSYM",
+				"$(BUILT_PRODUCTS_DIR)/WebRTC.framework",
+			);
+			name = "Include framework debug symbols";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DWARF_DSYM_FOLDER_PATH)/WebRTC.framework.dSYM",
+			);
+			runOnlyForDeploymentPostprocessing = 1;
+			shellPath = /bin/sh;
+			shellScript = "/bin/bash \"$SRCROOT/Scripts/prepare-archive-symbols.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		8A5CEC15CD79C9151E6205B2 /* Sources */ = {
@@ -769,14 +796,14 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		4BAD712468BE8B87AA709273 /* Sentry */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F30B4EBC40A0BF009F98DA88 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
-			productName = Sentry;
-		};
 		DB98CE3585FEFF9139E586E4 /* RepoPromptRemoteNetworking */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RepoPromptRemoteNetworking;
+		};
+		E24CD641550DEDB0858A6D5D /* Sentry-Dynamic */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F30B4EBC40A0BF009F98DA88 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			productName = "Sentry-Dynamic";
 		};
 		E9FAD3AE0F5E68C6AF231FD1 /* RepoPromptRemoteNetworking */ = {
 			isa = XCSwiftPackageProductDependency;

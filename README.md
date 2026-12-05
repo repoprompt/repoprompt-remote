@@ -157,6 +157,8 @@ Pass a different desktop checkout path when using a worktree. Both applications 
 
 The CI workflow also generates the Xcode project and runs the app's unit tests on an available iOS Simulator.
 
+The `RepoPromptRemote` archive action includes UUID-verified debug symbols for Sentry and WebRTC. The first archive downloads and caches the pinned WebRTC symbols. When updating WebRTC, update the symbol asset and checksum in [`Scripts/prepare-archive-symbols.sh`](Scripts/prepare-archive-symbols.sh). Keep **Upload your app’s symbols** enabled when distributing through Xcode.
+
 See the desktop fork's [remote-control architecture](https://github.com/bobtheitguy31337/repoprompt-ce/blob/12eefd3beccf785c4b68986d685c2007cd4d47f2/docs/architecture/remote-control.md) and this repository's [security notes](docs/security/remote-threat-model.md).
 
 ## Repository layout

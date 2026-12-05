@@ -6,6 +6,11 @@ import RepoPromptRemoteProtocol
 /// an in-navigation workflow launch state. Authoritative state remains in
 /// `RemoteAppModel`; this view owns only navigation presentation.
 struct RemoteMobileShell: View {
+    private struct WorkspaceChoices: Identifiable {
+        let id = UUID()
+        let workspaces: [RemoteWorkspaceSummary]
+    }
+
     private struct VoiceSheet: Identifiable {
         let id = UUID()
         let scope: RemoteWorkspaceVoiceController.Scope?
@@ -17,6 +22,7 @@ struct RemoteMobileShell: View {
     @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
     @State private var drawerIsOpen = false
     @State private var drawerDragDistance: CGFloat?
+    @State private var workspaceChoices: WorkspaceChoices?
     @AppStorage("RepoPromptRemote.selectedWorkspaceID") private var selectedWorkspaceID: String?
     @State private var selectedSessionID: UUID?
     @State private var allowsInitialChatSelection = true
@@ -144,7 +150,8 @@ struct RemoteMobileShell: View {
         }
         .background {
             RemoteDrawerEdgeGesture(
-                isEnabled: !drawerIsOpen && !showingSettings && !showingChatDetails && !showingConnectionDetails && voiceSheet == nil,
+                isEnabled: !drawerIsOpen && workspaceChoices == nil && !showingSettings
+                    && !showingChatDetails && !showingConnectionDetails && voiceSheet == nil,
                 onDrag: { drawerDragDistance = $0 },
                 onFinish: { opens in
                     if !drawerIsOpen { setDrawerOpen(opens) }
@@ -154,6 +161,16 @@ struct RemoteMobileShell: View {
         .overlay { drawerOverlay }
         .onChange(of: drawerIsOpen) { _, open in
             drawerFocus = open ? .closeButton : .openButton
+        }
+        .sheet(item: $workspaceChoices) { choices in
+            RemoteWorkspacePicker(
+                workspaces: choices.workspaces,
+                selectedWorkspaceID: selectedWorkspace?.workspaceID,
+                onSelectWorkspace: selectWorkspace
+            )
+            .environmentObject(model)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingSettings) {
             PermissionsView().environmentObject(model)
@@ -240,7 +257,7 @@ struct RemoteMobileShell: View {
                         historyPhase: history?.phase,
                         rows: navigationRows,
                         selectedSessionID: selectedSessionID,
-                        onSelectWorkspace: selectWorkspace,
+                        onShowProjects: showProjects,
                         onSelectChat: selectChat,
                         onNewSession: {
                             closeDrawer()
@@ -268,6 +285,12 @@ struct RemoteMobileShell: View {
     private var navigationTitle: String {
         if showingWorkflowLaunch { return "New chat" }
         return selectedChat?.title ?? selectedWorkspace?.name ?? "RepoPrompt Remote"
+    }
+
+    private func showProjects() {
+        let workspaces = model.workspaces
+        guard !workspaces.isEmpty else { return }
+        workspaceChoices = WorkspaceChoices(workspaces: workspaces)
     }
 
     private func routePendingSessionIfResolvable() {
@@ -577,19 +600,13 @@ private enum RemoteDrawerFocus: Hashable {
 }
 
 private struct RemoteNavigationDrawer: View {
-    private struct WorkspaceChoices: Identifiable {
-        let id = UUID()
-        let workspaces: [RemoteWorkspaceSummary]
-    }
-
     @EnvironmentObject private var model: RemoteAppModel
     @State private var showingConnectionDetails = false
-    @State private var workspaceChoices: WorkspaceChoices?
     let selectedWorkspace: RemoteWorkspaceSummary?
     let historyPhase: RemoteWorkspaceHistory.Phase?
     let rows: [RemoteSessionNavigationRow]
     let selectedSessionID: UUID?
-    let onSelectWorkspace: (String) -> Void
+    let onShowProjects: () -> Void
     let onSelectChat: (RemoteChatListItem) -> Void
     let onNewSession: () -> Void
     let onSettings: () -> Void
@@ -692,19 +709,19 @@ private struct RemoteNavigationDrawer: View {
     }
 
     private var workspaceMenu: some View {
-        Button {
-            let workspaces = model.workspaces
-            guard !workspaces.isEmpty else { return }
-            workspaceChoices = WorkspaceChoices(workspaces: workspaces)
-        } label: {
+        Button(action: onShowProjects) {
             HStack(spacing: 10) {
                 WorkspaceMark(isOpen: selectedWorkspace?.isOpen == true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Project").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     Text(selectedWorkspace?.name ?? "Choose a project")
-                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
                 Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
             }
             .padding(12)
@@ -713,14 +730,7 @@ private struct RemoteNavigationDrawer: View {
         }
         .buttonStyle(.plain)
         .disabled(model.workspaces.isEmpty)
-        .accessibilityHint("Shows available workspaces")
-        .popover(item: $workspaceChoices, attachmentAnchor: .rect(.bounds), arrowEdge: .top) { choices in
-            RemoteWorkspacePicker(workspaces: choices.workspaces, selectedWorkspaceID: selectedWorkspace?.workspaceID) { workspaceID in
-                workspaceChoices = nil
-                onSelectWorkspace(workspaceID)
-            }
-            .presentationCompactAdaptation(.popover)
-        }
+        .accessibilityHint("Shows available projects")
     }
 
     private var connectionFooter: some View {
@@ -813,48 +823,110 @@ struct RemoteConnectionDetailsView: View {
 }
 
 private struct RemoteWorkspacePicker: View {
+    private struct Row: Identifiable {
+        let workspace: RemoteWorkspaceSummary
+        let isAvailable: Bool
+        let repositorySummary: String?
+
+        var id: String { workspace.workspaceID }
+        var isOpen: Bool { isAvailable && workspace.isOpen }
+    }
+
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: RemoteAppModel
+    @State private var searchText = ""
     @State private var errorMessage: String?
     let workspaces: [RemoteWorkspaceSummary]
     let selectedWorkspaceID: String?
     let onSelectWorkspace: (String) -> Void
 
     var body: some View {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = matchingRows(for: query)
+        let openRows = rows.filter(\.isOpen)
+        let otherRows = rows.filter { !$0.isOpen }
+        return NavigationStack {
+            List {
+                if !openRows.isEmpty {
+                    Section("Open") {
+                        ForEach(openRows, content: workspacePickerRow)
+                    }
+                }
+                if !otherRows.isEmpty {
+                    Section("Other Projects") {
+                        ForEach(otherRows, content: workspacePickerRow)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Projects")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search projects"
+            )
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .overlay {
+                if rows.isEmpty {
+                    if query.isEmpty {
+                        ContentUnavailableView("No Projects", systemImage: "folder")
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .background(.bar)
+                }
+            }
+        }
+    }
+
+    private func matchingRows(for query: String) -> [Row] {
         let workspacesByID = Dictionary(
             model.workspaces.map { ($0.workspaceID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        return VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(workspaces, id: \.workspaceID) { saved in
-                        let current = workspacesByID[saved.workspaceID]
-                        workspacePickerRow(current ?? saved, isAvailable: current != nil)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-            .frame(height: CGFloat(min(workspaces.count, 6)) * 52 + 12)
-            if let errorMessage {
-                Divider()
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }
+        let resolvedWorkspaces = workspaces.map { workspacesByID[$0.workspaceID] ?? $0 }
+        let nameCounts = resolvedWorkspaces.reduce(into: [String: Int]()) { counts, workspace in
+            counts[workspace.name, default: 0] += 1
         }
-        .frame(width: 280)
+        return resolvedWorkspaces.compactMap { workspace in
+            let matchesName = query.isEmpty || workspace.name.localizedStandardContains(query)
+            let matchesRepository = !matchesName && workspace.repositoryRootSummary?.localizedStandardContains(query) == true
+            guard matchesName || matchesRepository else { return nil }
+
+            let showsRepository = matchesRepository || nameCounts[workspace.name, default: 0] > 1
+            let repositorySummary = showsRepository ? workspace.repositoryRootSummary.flatMap { summary in
+                summary.isEmpty || summary == workspace.name ? nil : summary
+            } : nil
+            return Row(
+                workspace: workspace,
+                isAvailable: workspacesByID[workspace.workspaceID] != nil,
+                repositorySummary: repositorySummary
+            )
+        }
     }
 
-    private func workspacePickerRow(_ workspace: RemoteWorkspaceSummary, isAvailable: Bool) -> some View {
+    private func workspacePickerRow(_ row: Row) -> some View {
+        let workspace = row.workspace
         let isSelected = workspace.workspaceID == selectedWorkspaceID
         let workspaceID = UUID(uuidString: workspace.workspaceID)
         let pending = model.pendingWorkspacePresentation.flatMap { $0.workspaceID == workspaceID ? $0 : nil }
         let status = if let pending {
             pending.isOpen ? "Opening on Mac…" : "Closing on Mac…"
-        } else if !isAvailable {
+        } else if !row.isAvailable {
             "Unavailable"
         } else {
             workspace.isOpen ? "Open on Mac" : "Closed on Mac"
@@ -862,30 +934,46 @@ private struct RemoteWorkspacePicker: View {
 
         return HStack(spacing: 8) {
             Button {
+                dismiss()
                 onSelectWorkspace(workspace.workspaceID)
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: workspace.isOpen ? "folder.fill" : "folder")
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(workspace.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                        Text(status).font(.caption).foregroundStyle(.secondary)
+                        Text(workspace.name)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let repositorySummary = row.repositorySummary {
+                            Text(repositorySummary)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        if pending != nil || !row.isAvailable {
+                            Text(status)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
                     if isSelected {
                         Image(systemName: "checkmark")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.remoteWarmOrange)
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!isAvailable)
+            .layoutPriority(1)
+            .disabled(!row.isAvailable)
             .accessibilityLabel(workspace.name)
-            .accessibilityValue(status)
+            .accessibilityValue([row.repositorySummary, status].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
-            if isAvailable, workspace.supportsPresentationControl == true, let workspaceID {
+            if row.isAvailable, workspace.supportsPresentationControl == true, let workspaceID {
                 Toggle("Open \(workspace.name) on Mac", isOn: Binding(
                     get: { pending?.isOpen ?? workspace.isOpen },
                     set: { isOpen in
@@ -909,7 +997,6 @@ private struct RemoteWorkspacePicker: View {
                 .disabled(!model.canControlChat || model.pendingWorkspacePresentation != nil)
             }
         }
-        .padding(.horizontal, 14)
     }
 }
 

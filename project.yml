@@ -55,9 +55,21 @@ targets:
     dependencies:
       - package: RepoPromptRemoteNetworking
       - package: Sentry
+        product: Sentry-Dynamic
       - package: WebRTC
       - target: RepoPromptRemoteWidget
         embed: true
+    postBuildScripts:
+      - name: Include framework debug symbols
+        script: /bin/bash "$SRCROOT/Scripts/prepare-archive-symbols.sh"
+        runOnlyWhenInstalling: true
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/Sentry.framework
+          - $(BUILT_PRODUCTS_DIR)/Sentry.framework.dSYM
+          - $(BUILT_PRODUCTS_DIR)/WebRTC.framework
+        outputFiles:
+          - $(DWARF_DSYM_FOLDER_PATH)/WebRTC.framework.dSYM
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Sources/RepoPromptRemote/RepoPromptRemote.entitlements
