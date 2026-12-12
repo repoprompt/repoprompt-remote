@@ -185,6 +185,6 @@ Third-party components retain their respective licenses. See the [Iroh transport
 
 Select a workspace in Remote and tap the waveform to start a call. Use the workspace picker switches to keep individual workspaces open on the Mac. The Start Voice widget shows the workspace selected in Remote. Both the widget and the app shortcut start calls in that workspace.
 
-Choose a voice in **Settings → Workspace Voice → Voice**. Workspace Voice requires Control permission. Mac-wide Codex tool changes require Danger permission.
+Workspace Voice follows the ChatGPT voice for the account signed in to Codex on your Mac. Change it in ChatGPT settings. Remote leaves your account settings untouched. Older Mac builds use their Codex default. Workspace Voice requires Control permission. Mac-wide Codex tool changes require Danger permission.
 
 [WebRTC license](docs/third-party/webrtc-license.txt)

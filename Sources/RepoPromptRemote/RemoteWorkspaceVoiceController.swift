@@ -5,14 +5,6 @@ import RepoPromptRemoteProtocol
 import SwiftUI
 import WebRTC
 
-enum RemoteWorkspaceVoicePreference {
-    static let storageKey = "workspaceVoice.preset"
-
-    static var selectedPreset: RemoteWorkspaceVoicePreset? {
-        UserDefaults.standard.string(forKey: storageKey).flatMap(RemoteWorkspaceVoicePreset.init(rawValue:))
-    }
-}
-
 enum RemoteWorkspaceVoiceConnectionError: LocalizedError {
     case macUnavailable
     case microphoneDenied
@@ -101,11 +93,10 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         connectionMessage = nil
         isMuted = false
         model.setVoiceConnectionNeeded(true)
-        let preset = RemoteWorkspaceVoicePreference.selectedPreset
         operation = Task { [weak self, weak model] in
             guard let self, let model else { return }
             do {
-                try await run(callID: callID, scope: scope, model: model, preset: preset)
+                try await run(callID: callID, scope: scope, model: model)
             } catch {
                 guard self.activeCallID == callID else { return }
                 finish(.failed(error.localizedDescription))
@@ -148,7 +139,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     }
 
     private func run(
-        callID: UUID, scope: Scope, model: RemoteAppModel, preset: RemoteWorkspaceVoicePreset?
+        callID: UUID, scope: Scope, model: RemoteAppModel
     ) async throws {
         guard await AVAudioApplication.requestRecordPermission() else {
             throw RemoteWorkspaceVoiceConnectionError.microphoneDenied
@@ -160,7 +151,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         let offer = try await peer.makeOffer()
         try Task.checkCancellation()
         var status = try await model.workspaceVoice(.init(
-            action: .start, callID: callID, workspaceID: scope.id, offerSDP: offer, voice: preset
+            action: .start, callID: callID, workspaceID: scope.id, offerSDP: offer
         ))
 
         let clock = ContinuousClock()
