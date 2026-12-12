@@ -1,6 +1,6 @@
 import Foundation
 
-/// Conversational V3 voices returned by the bundled Codex app-server.
+/// Legacy per-call presets retained to decode requests from older phones.
 public enum RemoteWorkspaceVoicePreset: String, CaseIterable, Codable, Sendable {
     case arbor, aube, breeze, bubbie, cove, ember, haetsal, hanul, himari, juniper, leher, maple
     case miko, neer, porto, rindo, rio, rivage, selva, sol, sonna, spruce, tinta, vale, viola

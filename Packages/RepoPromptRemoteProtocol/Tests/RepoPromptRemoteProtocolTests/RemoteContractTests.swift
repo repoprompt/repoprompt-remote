@@ -2,6 +2,24 @@ import XCTest
 @testable import RepoPromptRemoteProtocol
 
 final class RemoteContractTests: XCTestCase {
+    func testWorkspaceVoiceStartOmitsPresetAndAcceptsLegacyPhones() throws {
+        let start = RemoteWorkspaceVoiceRequest(
+            action: .start, callID: UUID(), workspaceID: UUID(), offerSDP: "v=0\r\n"
+        )
+        XCTAssertTrue(start.isValid)
+        let data = try JSONEncoder().encode(start)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(legacy["voice"])
+        legacy["voice"] = "juniper"
+        let decoded = try JSONDecoder().decode(
+            RemoteWorkspaceVoiceRequest.self, from: JSONSerialization.data(withJSONObject: legacy)
+        )
+        XCTAssertTrue(decoded.isValid)
+        XCTAssertEqual(decoded.voice, .juniper)
+        XCTAssertEqual(decoded.offerSDP, start.offerSDP)
+        XCTAssertEqual(decoded.callID, start.callID)
+    }
+
     func testMacOnlyInteractionReasonIsOptionalForOlderClientsAndGateways() throws {
         struct LegacyInteraction: Codable, Equatable {
             let id: String
