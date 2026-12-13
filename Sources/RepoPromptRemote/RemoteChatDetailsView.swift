@@ -6,6 +6,7 @@ struct RemoteChatDetailsView: View {
     @Environment(\.dismiss) private var dismiss
 
     let session: SessionRow
+    let isInlineInspector: Bool
     let onSelectSession: (UUID) -> Void
 
     private var workflow: RemoteWorkflowDescriptor? {
@@ -102,8 +103,12 @@ struct RemoteChatDetailsView: View {
             .navigationTitle("Chat details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                // An inline inspector shares the conversation's toolbar.
+                // Its sidebar button already handles opening and closing.
+                if !isInlineInspector {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
             }
         }
@@ -128,7 +133,7 @@ struct RemoteChatDetailsView: View {
     private func lineageButton(id: UUID, relationship: String, icon: String) -> some View {
         let target = model.sessions.first(where: { $0.id == id })
         return Button {
-            dismiss()
+            if !isInlineInspector { dismiss() }
             onSelectSession(id)
         } label: {
             Label(target?.title ?? relationship, systemImage: icon)

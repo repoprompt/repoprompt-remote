@@ -4,6 +4,10 @@ import SwiftUI
 import UIKit
 import RepoPromptRemoteProtocol
 
+enum RemoteConversationLayout {
+    static let maxWidth: CGFloat = 840
+}
+
 private let transcriptBubbleRadius: CGFloat = 15
 
 enum RemoteTranscriptViewportUpdate: Equatable {
@@ -222,6 +226,8 @@ struct RemoteChatView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
+                .frame(maxWidth: RemoteConversationLayout.maxWidth)
+                .frame(maxWidth: .infinity)
             }, proxy: proxy)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: items) { oldItems, newItems in
@@ -241,6 +247,7 @@ struct RemoteChatView: View {
                 VStack(spacing: 0) {
                     Color.clear
                         .frame(height: Self.transcriptBottomSpacing)
+                        .frame(maxWidth: RemoteConversationLayout.maxWidth)
                         .overlay(alignment: .topTrailing) {
                             if follow.showsNewActivity {
                                 Button {
@@ -1673,6 +1680,7 @@ struct RemoteChatComposer: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel(policy.canCancel ? policy.primaryLabel : "Send")
             }
         }
@@ -1683,6 +1691,8 @@ struct RemoteChatComposer: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
+        .frame(maxWidth: RemoteConversationLayout.maxWidth)
+        .frame(maxWidth: .infinity)
         .background {
             if sessionID != nil {
                 Rectangle()
@@ -1882,7 +1892,7 @@ private struct RemoteAgentSelectionBar: View {
         .accessibilityLabel("Model")
         .accessibilityValue(modelLabel)
         .disabled(!hasSelectableModel)
-        .sheet(isPresented: $showsModelPicker) {
+        .popover(isPresented: $showsModelPicker) {
             modelPicker
         }
     }
@@ -1905,6 +1915,8 @@ private struct RemoteAgentSelectionBar: View {
                 }
             }
         }
+        .frame(idealWidth: 400, idealHeight: 480)
+        .presentationCompactAdaptation(.sheet)
         .presentationDetents([.medium, .large])
     }
 
@@ -1974,7 +1986,7 @@ private struct RemoteToolsButton: View {
         }
         .buttonStyle(.plain)
         .disabled(isPending || catalog == nil)
-        .sheet(isPresented: Binding(
+        .popover(isPresented: Binding(
             get: { presentedCatalog != nil },
             set: { if !$0 { presentedCatalog = nil } }
         )) {
@@ -2009,6 +2021,8 @@ private struct RemoteToolsButton: View {
                         }
                     }
                 }
+                .frame(idealWidth: 400, idealHeight: 480)
+                .presentationCompactAdaptation(.sheet)
                 .presentationDetents([.medium, .large])
             }
         }

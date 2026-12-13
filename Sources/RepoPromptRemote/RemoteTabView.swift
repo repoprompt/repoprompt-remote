@@ -2,9 +2,6 @@ import RepoPromptRemoteNetworking
 import RepoPromptRemoteProtocol
 import SwiftUI
 
-/// The tab entry intentionally contains only the active phone shell. The former
-/// project/chat/modal-new-chat surfaces were bypassed by `RootView` and have been
-/// removed so parity work cannot silently land on an inactive route.
 struct RemoteTabView: View {
     var body: some View {
         RemoteMobileShell()
@@ -28,6 +25,7 @@ struct RemoteErrorBanner: View {
 }
 
 struct PermissionsView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: RemoteAppModel
     @AppStorage(RemoteAppearance.storageKey) private var appearance = RemoteAppearance.system
 
@@ -60,7 +58,7 @@ struct PermissionsView: View {
                             } ?? "Unknown"
                         )
                     } footer: {
-                        Text("Your Mac enforces authorization for every command. Change it on the Mac; the phone cannot elevate itself.")
+                        Text("Your Mac enforces authorization for every command. Only your Mac can change this level.")
                     }
 
                     Section("Pairing") {
@@ -136,10 +134,15 @@ struct PermissionsView: View {
                 } header: {
                     Text("Connection diagnostics")
                 } footer: {
-                    Text("The last 30 attempts are stored on this phone, including when offline.")
+                    Text("The last 30 attempts are stored on this device, including when offline.")
                 }
             }
             .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .task {
                 if model.isPaired { model.refreshDiagnostics() }
             }

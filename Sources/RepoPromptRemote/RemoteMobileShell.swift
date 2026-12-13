@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 import RepoPromptRemoteProtocol
 
-/// Active phone route: one conversation surface with a project/session drawer and
-/// an in-navigation workflow launch state. Authoritative state remains in
-/// `RemoteAppModel`; this view owns only navigation presentation.
+/// Both navigation styles share selection, notification routing and voice scope.
+/// Keep the split view mounted while an iPad window changes size so resizing
+/// doesn't recreate the conversation, its composer or the workflow draft.
 struct RemoteMobileShell: View {
     private struct WorkspaceChoices: Identifiable {
         let id = UUID()
@@ -19,6 +19,9 @@ struct RemoteMobileShell: View {
     @EnvironmentObject private var model: RemoteAppModel
     @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var compactColumn: NavigationSplitViewColumn = .detail
     @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
     @State private var drawerIsOpen = false
     @State private var drawerDragDistance: CGFloat?
@@ -29,6 +32,7 @@ struct RemoteMobileShell: View {
     @State private var showingWorkflowLaunch = false
     @State private var showingSettings = false
     @State private var showingChatDetails = false
+    @State private var showingInspector = false
     @State private var showingConnectionDetails = false
     @State private var voiceSheet: VoiceSheet?
 
@@ -65,113 +69,23 @@ struct RemoteMobileShell: View {
         return chats.first(where: { $0.id == selectedSessionID })
     }
 
+    private var usesSplitView: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    private var visibleSessionID: UUID? {
+        if showingWorkflowLaunch { return nil }
+        if usesSplitView, widthClass == .compact, compactColumn == .sidebar { return nil }
+        return selectedSessionID
+    }
+
     var body: some View {
-        ZStack(alignment: .leading) {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    if let error = model.transientError {
-                        RemoteErrorBanner(message: error)
-                            .padding(.horizontal, 12)
-                    }
-                    if showingWorkflowLaunch, let workspace = selectedWorkspace {
-                        RemoteWorkflowLaunchView(workspace: workspace, onCancel: closeWorkflowLaunch)
-                            .id(workspace.workspaceID)
-                            .environmentObject(model)
-                    } else if let chat = selectedChat {
-                        if chat.isProvisional {
-                            MobileProvisionalSessionView(
-                                title: chat.title,
-                                onRetry: { model.refreshRemoteState() }
-                            )
-                        } else {
-                            RemoteChatView(
-                                sessionID: chat.id,
-                                workspaceID: chat.workspaceID,
-                                title: chat.title,
-                                initialRunState: chat.runState
-                            )
-                            .id(chat.id)
-                            .environmentObject(model)
-                        }
-                    } else {
-                        MobileProjectEmptyView(
-                            workspaceName: selectedWorkspace?.name,
-                            historyPhase: history?.phase,
-                            hasChats: !chats.isEmpty,
-                            onShowChats: openDrawer,
-                            onRetry: model.retryChatList,
-                            onNewSession: openWorkflowLaunch
-                        )
-                    }
-                }
-                .navigationTitle(navigationTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: openDrawer) {
-                            Image(systemName: "line.3.horizontal")
-                                .font(.body.weight(.semibold))
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("Open projects and chats")
-                        .accessibilityFocused($drawerFocus, equals: .openButton)
-                    }
-                    ToolbarItem(placement: .principal) {
-                        Button(action: openDetails) {
-                            RemoteNavigationStatusHeader(
-                                title: navigationTitle,
-                                status: connectionTitle,
-                                color: connectionColor
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(detailsSession == nil ? "Shows connection details" : "Shows chat details and connection")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: showVoice) {
-                            Image(systemName: "waveform")
-                                .foregroundStyle(Color.remoteWarmOrange)
-                        }
-                        .accessibilityLabel(voice.isInCall ? "Open voice controls" : "Workspace Voice")
-                    }
-                    if !showingWorkflowLaunch {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(action: openWorkflowLaunch) {
-                                Image(systemName: "square.and.pencil")
-                            }
-                            .accessibilityLabel("New session")
-                            .disabled(selectedWorkspace == nil)
-                        }
-                    }
-                }
+        Group {
+            if usesSplitView {
+                splitView
+            } else {
+                phoneView
             }
-            .accessibilityHidden(drawerIsOpen)
         }
-        .background {
-            RemoteDrawerEdgeGesture(
-                isEnabled: !drawerIsOpen && workspaceChoices == nil && !showingSettings
-                    && !showingChatDetails && !showingConnectionDetails && voiceSheet == nil,
-                onDrag: { drawerDragDistance = $0 },
-                onFinish: { opens in
-                    if !drawerIsOpen { setDrawerOpen(opens) }
-                }
-            )
-        }
-        .overlay { drawerOverlay }
-        .onChange(of: drawerIsOpen) { _, open in
-            drawerFocus = open ? .closeButton : .openButton
-        }
-        .sheet(item: $workspaceChoices) { choices in
-            RemoteWorkspacePicker(
-                workspaces: choices.workspaces,
-                selectedWorkspaceID: selectedWorkspace?.workspaceID,
-                onSelectWorkspace: selectWorkspace
-            )
-            .environmentObject(model)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
+        .sheet(isPresented: $showingChatDetails) { chatDetails(inline: false) }
         .sheet(isPresented: $showingSettings) {
             PermissionsView().environmentObject(model)
         }
@@ -185,16 +99,9 @@ struct RemoteMobileShell: View {
                 .environmentObject(voice)
                 .environmentObject(model)
         }
-        .sheet(isPresented: $showingChatDetails) {
-            if let session = model.sessions.first(where: { $0.id == selectedSessionID }) {
-                RemoteChatDetailsView(session: session, onSelectSession: selectSession(id:))
-                    .environmentObject(model)
-            }
-        }
         .onAppear {
             synchronizeSelection()
             routePendingSessionIfResolvable()
-            model.setVisibleSessionID(showingWorkflowLaunch ? nil : selectedSessionID)
             routeVoiceLaunch()
         }
         .onChange(of: model.workspaces) { _, _ in
@@ -219,11 +126,186 @@ struct RemoteMobileShell: View {
         .onChange(of: model.pendingSessionID) { _, _ in
             routePendingSessionIfResolvable()
         }
-        .onChange(of: selectedSessionID) { _, sessionID in
-            model.setVisibleSessionID(showingWorkflowLaunch ? nil : sessionID)
+        .onChange(of: visibleSessionID, initial: true) { _, sessionID in
+            model.setVisibleSessionID(sessionID)
+        }
+        .onChange(of: detailsSession?.id) { _, id in
+            if id == nil {
+                showingChatDetails = false
+                showingInspector = false
+            }
+        }
+        .onChange(of: widthClass) { _, width in
+            // Keep the conversation in place as the window collapses.
+            if width == .compact { showingInspector = false }
         }
         .onChange(of: voice.launchRequestedAt) { _, _ in routeVoiceLaunch() }
         .onChange(of: model.connectionState) { _, _ in routeVoiceLaunch() }
+    }
+
+    private var splitView: some View {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+            RemoteChatSidebar(
+                workspace: selectedWorkspace,
+                historyPhase: history?.phase,
+                rows: navigationRows,
+                selection: visibleSessionID,
+                onSelect: selectChat,
+                onNewSession: widthClass == .compact ? openWorkflowLaunch : nil,
+                onSettings: { showingSettings = true }
+            ) {
+                RemoteWorkspaceButton(workspace: selectedWorkspace, action: showProjects)
+                    .popover(item: $workspaceChoices) { choices in
+                        workspacePicker(choices)
+                            .frame(idealWidth: 420, idealHeight: 540)
+                            .presentationCompactAdaptation(.sheet)
+                    }
+            }
+            .navigationSplitViewColumnWidth(min: 270, ideal: 320, max: 420)
+        } detail: {
+            conversation
+                .inspector(isPresented: $showingInspector) {
+                    chatDetails(inline: true)
+                        .inspectorColumnWidth(min: 280, ideal: 320, max: 410)
+                }
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var phoneView: some View {
+        conversation
+            .accessibilityHidden(drawerIsOpen)
+            .background {
+                RemoteDrawerEdgeGesture(
+                    isEnabled: !drawerIsOpen && workspaceChoices == nil && !showingSettings
+                        && !showingChatDetails && !showingConnectionDetails && voiceSheet == nil,
+                    onDrag: { drawerDragDistance = $0 },
+                    onFinish: { opens in
+                        if !drawerIsOpen { setDrawerOpen(opens) }
+                    }
+                )
+            }
+            .overlay { drawerOverlay }
+            .onChange(of: drawerIsOpen) { _, open in
+                drawerFocus = open ? .closeButton : .openButton
+            }
+            .sheet(item: $workspaceChoices) { choices in
+                workspacePicker(choices)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+    }
+
+    private func workspacePicker(_ choices: WorkspaceChoices) -> some View {
+        RemoteWorkspacePicker(
+            workspaces: choices.workspaces,
+            selectedWorkspaceID: selectedWorkspace?.workspaceID,
+            onSelectWorkspace: selectWorkspace
+        )
+    }
+
+    @ViewBuilder
+    private func chatDetails(inline: Bool) -> some View {
+        if let session = detailsSession {
+            RemoteChatDetailsView(
+                session: session,
+                isInlineInspector: inline,
+                onSelectSession: selectSession(id:)
+            )
+        }
+    }
+
+    private var conversation: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let error = model.transientError {
+                    RemoteErrorBanner(message: error)
+                        .padding(.horizontal, 12)
+                }
+                if showingWorkflowLaunch, let workspace = selectedWorkspace {
+                    RemoteWorkflowLaunchView(workspace: workspace, onCancel: closeWorkflowLaunch)
+                        .id(workspace.workspaceID)
+                        .environmentObject(model)
+                } else if let chat = selectedChat {
+                    if chat.isProvisional {
+                        MobileProvisionalSessionView(
+                            title: chat.title,
+                            onRetry: { model.refreshRemoteState() }
+                        )
+                    } else {
+                        RemoteChatView(
+                            sessionID: chat.id,
+                            workspaceID: chat.workspaceID,
+                            title: chat.title,
+                            initialRunState: chat.runState
+                        )
+                        .id(chat.id)
+                        .environmentObject(model)
+                    }
+                } else {
+                    MobileProjectEmptyView(
+                        workspaceName: selectedWorkspace?.name,
+                        historyPhase: history?.phase,
+                        hasChats: !chats.isEmpty,
+                        onShowChats: usesSplitView && widthClass == .regular && columns == .all ? nil : openDrawer,
+                        onRetry: model.retryChatList,
+                        onNewSession: openWorkflowLaunch
+                    )
+                }
+            }
+            .navigationTitle(navigationTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !usesSplitView {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: openDrawer) {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.body.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Open projects and chats")
+                        .accessibilityFocused($drawerFocus, equals: .openButton)
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    Button(action: openDetails) {
+                        RemoteNavigationStatusHeader(
+                            title: navigationTitle,
+                            status: connectionTitle,
+                            color: connectionColor
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(detailsSession == nil ? "Shows connection details" : "Shows chat details and connection")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: showVoice) {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(Color.remoteWarmOrange)
+                    }
+                    .accessibilityLabel(voice.isInCall ? "Open voice controls" : "Workspace Voice")
+                }
+                if usesSplitView, widthClass == .regular, detailsSession != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: openDetails) {
+                            Label(showingInspector ? "Hide chat details" : "Chat details", systemImage: "sidebar.right")
+                        }
+                        .keyboardShortcut("i", modifiers: [.command, .control])
+                    }
+                }
+                if !showingWorkflowLaunch {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: openWorkflowLaunch) {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        .accessibilityLabel("New session")
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(selectedWorkspace == nil)
+                    }
+                }
+            }
+        }
     }
 
     private func showVoice() {
@@ -259,10 +341,7 @@ struct RemoteMobileShell: View {
                         selectedSessionID: selectedSessionID,
                         onShowProjects: showProjects,
                         onSelectChat: selectChat,
-                        onNewSession: {
-                            closeDrawer()
-                            openWorkflowLaunch()
-                        },
+                        onNewSession: openWorkflowLaunch,
                         onSettings: {
                             closeDrawer()
                             showingSettings = true
@@ -301,8 +380,8 @@ struct RemoteMobileShell: View {
         allowsInitialChatSelection = false
         selectedWorkspaceID = workspaceID
         selectedSessionID = pendingID
-        model.setVisibleSessionID(pendingID)
-        closeDrawer()
+        workspaceChoices = nil
+        revealConversation()
         _ = model.consumePendingSessionID()
     }
 
@@ -327,7 +406,6 @@ struct RemoteMobileShell: View {
         selectedWorkspaceID = workspaceID
         showingWorkflowLaunch = false
         selectedSessionID = nil
-        model.setVisibleSessionID(nil)
     }
 
     private func selectChat(_ chat: RemoteChatListItem) {
@@ -335,8 +413,7 @@ struct RemoteMobileShell: View {
         selectedWorkspaceID = chat.workspaceID
         selectedSessionID = chat.id
         showingWorkflowLaunch = false
-        model.setVisibleSessionID(chat.id)
-        closeDrawer()
+        revealConversation()
     }
 
     private func selectSession(id: UUID) {
@@ -347,12 +424,11 @@ struct RemoteMobileShell: View {
     private func openWorkflowLaunch() {
         guard selectedWorkspace != nil else { return }
         showingWorkflowLaunch = true
-        model.setVisibleSessionID(nil)
+        revealConversation()
     }
 
     private func closeWorkflowLaunch() {
         showingWorkflowLaunch = false
-        model.setVisibleSessionID(selectedSessionID)
     }
 
     /// The session whose details the title opens; nil while launching a workflow or with no chat selected.
@@ -362,14 +438,31 @@ struct RemoteMobileShell: View {
     }
 
     private func openDetails() {
-        if detailsSession != nil {
-            showingChatDetails = true
-        } else {
+        if detailsSession == nil {
             showingConnectionDetails = true
+        } else if usesSplitView && widthClass == .regular {
+            showingInspector.toggle()
+        } else {
+            showingChatDetails = true
         }
     }
 
-    private func openDrawer() { setDrawerOpen(true) }
+    private func openDrawer() {
+        if usesSplitView {
+            columns = .all
+            compactColumn = .sidebar
+        } else {
+            setDrawerOpen(true)
+        }
+    }
+
+    private func revealConversation() {
+        if usesSplitView {
+            compactColumn = .detail
+        } else {
+            closeDrawer()
+        }
+    }
 
     private func closeDrawer() { setDrawerOpen(false) }
 
@@ -558,7 +651,7 @@ private struct MobileProjectEmptyView: View {
     let workspaceName: String?
     let historyPhase: RemoteWorkspaceHistory.Phase?
     let hasChats: Bool
-    let onShowChats: () -> Void
+    let onShowChats: (() -> Void)?
     let onRetry: () -> Void
     let onNewSession: () -> Void
 
@@ -572,7 +665,7 @@ private struct MobileProjectEmptyView: View {
             } description: {
                 Text(description)
             } actions: {
-                if hasChats {
+                if hasChats, let onShowChats {
                     Button("Show chats", action: onShowChats).buttonStyle(.borderedProminent)
                 } else if historyPhase == .failed {
                     Button("Retry", action: onRetry).buttonStyle(.borderedProminent)
@@ -584,8 +677,10 @@ private struct MobileProjectEmptyView: View {
     }
 
     private var description: String {
-        guard workspaceName != nil else { return "Pair with your Mac to load projects and chats." }
-        if hasChats { return "Choose a chat to continue." }
+        guard workspaceName != nil else { return "Open a project on your Mac to start a session." }
+        if hasChats {
+            return onShowChats == nil ? "Choose a chat from the sidebar or start a new session." : "Choose a chat to continue."
+        }
         switch historyPhase {
         case .failed?: return "The Mac could not load this project’s saved chats."
         case .limited?: return "Update RepoPrompt on the Mac to see all saved chats."
@@ -600,8 +695,6 @@ private enum RemoteDrawerFocus: Hashable {
 }
 
 private struct RemoteNavigationDrawer: View {
-    @EnvironmentObject private var model: RemoteAppModel
-    @State private var showingConnectionDetails = false
     let selectedWorkspace: RemoteWorkspaceSummary?
     let historyPhase: RemoteWorkspaceHistory.Phase?
     let rows: [RemoteSessionNavigationRow]
@@ -633,7 +726,7 @@ private struct RemoteNavigationDrawer: View {
             .padding(.horizontal, 4)
             .padding(.bottom, 12)
 
-            workspaceMenu
+            RemoteWorkspaceButton(workspace: selectedWorkspace, action: onShowProjects)
 
             Divider().padding(.vertical, 16)
 
@@ -663,13 +756,13 @@ private struct RemoteNavigationDrawer: View {
                         .buttonStyle(.plain)
                     }
 
-                    historyFooter
+                    RemoteHistoryFooter(phase: historyPhase, hasWorkspace: selectedWorkspace != nil, isEmpty: rows.isEmpty)
                 }
             }
             .id(selectedWorkspace?.workspaceID)
 
             Spacer(minLength: 16)
-            connectionFooter
+            RemoteNavigationFooter(onSettings: onSettings)
         }
         .padding(.top, 12)
         .padding(.horizontal, 16)
@@ -678,115 +771,6 @@ private struct RemoteNavigationDrawer: View {
         .background(.regularMaterial)
         .overlay(alignment: .trailing) { Rectangle().fill(.quaternary).frame(width: 1) }
         .shadow(color: .black.opacity(0.18), radius: 24, x: 10, y: 0)
-    }
-
-    @ViewBuilder
-    private var historyFooter: some View {
-        switch historyPhase {
-        case .loading?, nil:
-            if selectedWorkspace != nil {
-                ProgressView("Loading saved chats…")
-                    .controlSize(.small)
-                    .padding(8)
-            }
-        case .failed?:
-            Button("Retry loading saved chats", action: model.retryChatList)
-                .font(.footnote)
-                .padding(8)
-        case .limited?:
-            Text("Update the Mac to see all saved chats.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(8)
-        default:
-            if rows.isEmpty {
-                Text("No chats in this project yet.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-            }
-        }
-    }
-
-    private var workspaceMenu: some View {
-        Button(action: onShowProjects) {
-            HStack(spacing: 10) {
-                WorkspaceMark(isOpen: selectedWorkspace?.isOpen == true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Project").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(selectedWorkspace?.name ?? "Choose a project")
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .background(.background.opacity(0.72), in: RoundedRectangle(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).stroke(.quaternary, lineWidth: 1) }
-        }
-        .buttonStyle(.plain)
-        .disabled(model.workspaces.isEmpty)
-        .accessibilityHint("Shows available projects")
-    }
-
-    private var connectionFooter: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { showingConnectionDetails = true } label: {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(connectionStatusColor)
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
-                            .font(.footnote.weight(.semibold))
-                        Text(model.connectionStatusLabel)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(10)
-                .frame(minHeight: 44)
-                .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Shows connection details")
-            .popover(isPresented: $showingConnectionDetails, attachmentAnchor: .rect(.bounds)) {
-                RemoteConnectionDetailsView()
-                    .environmentObject(model)
-                    .presentationDetents([.medium, .large])
-                    .presentationCompactAdaptation(.sheet)
-            }
-
-            Button(action: onSettings) {
-                HStack(spacing: 10) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                    Text("Settings")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .frame(minHeight: 42)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .font(.subheadline.weight(.medium))
-    }
-
-    private var connectionStatusColor: Color {
-        if model.connectionState == .connected { return .green }
-        return model.isRecovering ? .yellow : .red
     }
 }
 
@@ -1018,17 +1002,5 @@ private struct MobileSessionDrawerRow: View {
         .background(isSelected ? Color.remoteWarmOrange.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-private struct WorkspaceMark: View {
-    let isOpen: Bool
-
-    var body: some View {
-        Image(systemName: isOpen ? "folder.fill" : "folder")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(Color.remoteWarmOrange)
-            .frame(width: 34, height: 34)
-            .background(Color.remoteWarmOrange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
     }
 }

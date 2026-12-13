@@ -49,6 +49,7 @@
 		ED7C94CEDD4A9442FC2F9AF5 /* RemoteWorkspaceVoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7440F6997D01AB726FDD0031 /* RemoteWorkspaceVoiceController.swift */; };
 		F134F8673EBCD3BDDF6378B6 /* WorkspaceVoiceLaunchLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68818421CD4AB81A0F39244D /* WorkspaceVoiceLaunchLinkTests.swift */; };
 		F881271DF2DF6EB738E63327 /* RemoteChatDetailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35934FE71CD397FC1E3056A7 /* RemoteChatDetailsView.swift */; };
+		FE0FC9A9E054DAB3BF4524B7 /* RemoteChatSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 297FB3D79D12737A4B6EE497 /* RemoteChatSidebar.swift */; };
 		FF997B6C82A0F55FE041087F /* RepoPromptRemoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F991FE43751DDC854D08D07 /* RepoPromptRemoteApp.swift */; };
 		FFCF150646C3FB3CFE172280 /* RemoteSessionStatusPlate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0E513FA2AF090C3827A3928 /* RemoteSessionStatusPlate.swift */; };
 /* End PBXBuildFile section */
@@ -91,6 +92,7 @@
 		1E0EEF192A172A3699645318 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		1F141577DF3AD9788551C19C /* RemoteWorkspaceVoiceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspaceVoiceView.swift; sourceTree = "<group>"; };
 		23BE5805AB980D68FB96809D /* RemoteIrohFoundationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteIrohFoundationTests.swift; sourceTree = "<group>"; };
+		297FB3D79D12737A4B6EE497 /* RemoteChatSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatSidebar.swift; sourceTree = "<group>"; };
 		2CAB4752BA6578238C7F66BE /* WorkspaceVoiceWidgetSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceWidgetSelectionTests.swift; sourceTree = "<group>"; };
 		35934FE71CD397FC1E3056A7 /* RemoteChatDetailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatDetailsView.swift; sourceTree = "<group>"; };
 		39BB706F621CCDBC66A5EF89 /* RemoteInteractionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInteractionCard.swift; sourceTree = "<group>"; };
@@ -229,6 +231,7 @@
 				04395513075E87717C94213B /* RemoteAppModel.swift */,
 				53671A8EB4D676B03E2D2877 /* RemoteAttachmentPicker.swift */,
 				35934FE71CD397FC1E3056A7 /* RemoteChatDetailsView.swift */,
+				297FB3D79D12737A4B6EE497 /* RemoteChatSidebar.swift */,
 				CA02A11352F8A6D7D831BD2A /* RemoteComposerPolicy.swift */,
 				623851E6EB5BBAB2877B1159 /* RemoteCredentialStore.swift */,
 				6F6E6B94165C3C59ED6A712E /* RemoteGatewayClient.swift */,
@@ -416,6 +419,7 @@
 				9FE7746F3045F60D704F2C07 /* RemoteAppearance.swift in Sources */,
 				C5A161F78F81D871AB065F63 /* RemoteAttachmentPicker.swift in Sources */,
 				F881271DF2DF6EB738E63327 /* RemoteChatDetailsView.swift in Sources */,
+				FE0FC9A9E054DAB3BF4524B7 /* RemoteChatSidebar.swift in Sources */,
 				D144F36662E90FEF7E0A6AD2 /* RemoteComposerPolicy.swift in Sources */,
 				64A559A1E0CD3B0D7E05D30C /* RemoteCredentialStore.swift in Sources */,
 				0DA1B56526836282FB649CEA /* RemoteGatewayClient.swift in Sources */,

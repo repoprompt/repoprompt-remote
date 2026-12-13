@@ -168,6 +168,8 @@ final class ScannerViewController: UIViewController {
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.repoprompt.remote.camera", qos: .userInitiated)
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var isCaptureConfigured = false
     private var isRequestingAuthorization = false
     private var isVisible = false
@@ -278,6 +280,17 @@ final class ScannerViewController: UIViewController {
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
         previewLayer = preview
+
+        // A resizable iPad window's aspect ratio doesn't tell us how the
+        // camera is held. Let AVFoundation track the preview's orientation.
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+        rotationCoordinator = coordinator
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) {
+            [weak preview] coordinator, _ in
+            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            guard let connection = preview?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+            connection.videoRotationAngle = angle
+        }
         isCaptureConfigured = true
         startCaptureIfVisible()
     }

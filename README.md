@@ -101,7 +101,13 @@ xcodebuild -project RepoPromptRemote.xcodeproj \
 
 For Simulator development, use **Copy pairing link** on the Mac and paste the `rpremote://` value into the Debug pairing field in the iOS app.
 
-Only one phone is paired at a time. Pairing a replacement device invalidates the previous credential; you can also revoke a lost device from the Mac.
+Only one mobile device is paired at a time. Pairing a replacement device invalidates the previous credential; you can also revoke a lost device from the Mac.
+
+### Working on iPad
+
+Use the sidebar to switch projects or search chats by title, activity or saved preview. Select a chat to see its transcript. Tap its title to inspect the run, agent, related sessions and Mac connection. The sidebar collapses when the window gets narrow.
+
+With a hardware keyboard, use **⌘N** for a new session, **⌘Return** to send and **⌃⌘I** to toggle chat details in a wide window.
 
 ### Pairing diagnostics
 
@@ -120,7 +126,7 @@ Remote access is opt-in. Iroh connects the paired devices directly or uses an Ir
 - Secret answers are sent once and are excluded from remote snapshots and history.
 - Reconnects use replayable events or a fresh authoritative snapshot when needed.
 
-Use RepoPrompt Remote only on a network you trust. If a phone is lost or compromised, revoke it from RepoPrompt CE immediately. See the [remote threat model](docs/security/remote-threat-model.md) for trust boundaries, mitigations, and residual risks.
+Use RepoPrompt Remote only on a network you trust. If a device is lost or compromised, revoke it from RepoPrompt CE immediately. See the [remote threat model](docs/security/remote-threat-model.md) for trust boundaries, mitigations, and residual risks.
 
 ## Optional notifications
 

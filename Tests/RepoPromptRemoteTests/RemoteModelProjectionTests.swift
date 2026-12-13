@@ -6,6 +6,22 @@ import UIKit
 import XCTest
 @testable import RepoPromptRemote
 
+final class RemoteDeviceSupportTests: XCTestCase {
+    func testAppAllowsResizableIPadWindowsAndKeepsPhonePortrait() throws {
+        // Bundle.infoDictionary resolves the unsuffixed key to the running
+        // device's value. Inspect both declarations in the built plist.
+        let data = try Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("Info.plist"))
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertNotEqual(info["UIRequiresFullScreen"] as? Bool, true)
+        XCTAssertEqual(info["UISupportedInterfaceOrientations"] as? [String], ["UIInterfaceOrientationPortrait"])
+        let orientations = try XCTUnwrap(info["UISupportedInterfaceOrientations~ipad"] as? [String])
+        XCTAssertEqual(Set(orientations), [
+            "UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+            "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"
+        ])
+    }
+}
+
 @MainActor
 final class RemoteSelectableTextTests: XCTestCase {
     func testTripleTapRangeUsesParagraphBoundariesAndUTF16Offsets() throws {
@@ -550,6 +566,22 @@ final class RemoteDrawerDragTests: XCTestCase {
 }
 
 final class RemoteSessionNavigationProjectionTests: XCTestCase {
+    func testSidebarSearchMatchesTitleLiveActivityAndSavedPreview() throws {
+        let item = RemoteChatListItem(
+            id: UUID(), workspaceID: "workspace", title: "Review café",
+            runState: .working, lastActivityAt: .now,
+            preview: "Previous discussion", liveDetail: "Running checks"
+        )
+        let row = try XCTUnwrap(RemoteSessionNavigationProjection.project(
+            items: [item], sessions: [], selectedSessionID: nil, unseenBySessionID: [:]
+        ).first)
+        XCTAssertTrue(row.matches(""))
+        XCTAssertTrue(row.matches("CAFE"))
+        XCTAssertTrue(row.matches("checks"))
+        XCTAssertTrue(row.matches("previous"))
+        XCTAssertFalse(row.matches("no match"))
+    }
+
     func testSwitchingWorkspacesLeavesTheChatListSelectedWhenHistoryArrives() {
         let latest = UUID()
         XCTAssertNil(RemoteSessionNavigationProjection.selectionID(

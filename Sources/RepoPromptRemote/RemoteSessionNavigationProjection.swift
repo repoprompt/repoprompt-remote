@@ -150,6 +150,12 @@ struct RemoteSessionNavigationRow: Identifiable, Equatable {
     let unseenDescendantCount: Int
 
     var id: UUID { item.id }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || item.title.localizedStandardContains(query)
+            || item.detail?.localizedStandardContains(query) == true
+            || item.preview?.localizedStandardContains(query) == true
+    }
 }
 
 /// Pure mobile navigation projection derived from authoritative session lineage

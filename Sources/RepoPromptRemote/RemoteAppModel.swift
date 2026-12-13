@@ -408,7 +408,7 @@ final class RemoteAppModel: ObservableObject {
             networkStatus = "Offline"
             stopConnection()
             if pairingRecord != nil {
-                connectionIssue = "Network unavailable. Retrying when the phone is back online."
+                connectionIssue = "Network unavailable. Retrying when the device is back online."
                 lastConnectionEvent = "Network unavailable"
             }
         case .requiresConnection:
@@ -623,13 +623,13 @@ final class RemoteAppModel: ObservableObject {
     func resetPendingConfirmation() {
         guard canResetPendingConfirmation else { return }
         stopConnection()
-        clearLocalPairing(message: "Check the phone in Mac Settings. Cancel a pending attempt or unpair this phone there, then generate a new code.")
+        clearLocalPairing(message: "Check Remote settings on your Mac. Cancel a pending attempt or unpair this device there, then generate a new code.")
     }
 
     func resetPairingStorage() {
         guard pairingStorageUnavailable else { return }
         stopConnection()
-        clearLocalPairing(message: "Check the phone in Mac Settings. Unpair it there if it still appears, then generate a new code.")
+        clearLocalPairing(message: "Check Remote settings on your Mac. Unpair it there if it still appears, then generate a new code.")
     }
 
     func retryConnection() {
@@ -641,7 +641,7 @@ final class RemoteAppModel: ObservableObject {
         }
         guard connectionState != .connected else { return }
         guard networkAvailable else {
-            connectionIssue = "Network unavailable. Retrying when the phone is back online."
+            connectionIssue = "Network unavailable. Retrying when the device is back online."
             return
         }
         startConnectionRecovery()
@@ -1400,7 +1400,7 @@ final class RemoteAppModel: ObservableObject {
                 case .cancelled:
                     break
                 case .noTransport, .failed, .timedOut:
-                    self?.connectionIssue = "Pairing was removed from this phone. If the Mac still lists it, choose Unpair phone in Mac Settings before pairing again."
+                    self?.connectionIssue = "Pairing was removed from this device. If the Mac still lists it, unpair it in Mac Settings before pairing again."
                 }
             }
         )
@@ -1454,7 +1454,7 @@ final class RemoteAppModel: ObservableObject {
             try credentialStore.delete()
         } catch {
             automaticRecoveryPaused = true
-            connectionIssue = "The phone could not remove pairing from Keychain. Unlock the phone and try again."
+            connectionIssue = "The device could not remove pairing from Keychain. Unlock the device and try again."
             return
         }
         do {
@@ -1605,8 +1605,8 @@ final class RemoteAppModel: ObservableObject {
                 }
                 if requiresNewPairing(pairingError, duringPairing: hasPendingPairing) {
                     let recovery = isPaired
-                        ? "If this phone still appears in Remote settings on your Mac, unpair it there before scanning a new code."
-                        : "Check Remote settings on your Mac for a pending or paired phone before generating a new code."
+                        ? "If this device still appears in Remote settings on your Mac, unpair it there before scanning a new code."
+                        : "Check Remote settings on your Mac for a pending or paired device before generating a new code."
                     clearLocalPairing(message: "\(pairingError.localizedDescription) \(recovery)")
                     lastConnectionEvent = "Pairing needs attention"
                     return
@@ -1801,7 +1801,7 @@ final class RemoteAppModel: ObservableObject {
 
     private func connectionMessage(for error: Error) -> String {
         if case RemoteIrohIdentityStoreError.keychain = error {
-            return "Unlock this phone so Remote can access its pairing identity, then retry."
+            return "Unlock this device so Remote can access its pairing identity, then retry."
         }
         if RemoteNetwork.isFrameTimeout(error) {
             return "Sync stalled. Remote will try again automatically."

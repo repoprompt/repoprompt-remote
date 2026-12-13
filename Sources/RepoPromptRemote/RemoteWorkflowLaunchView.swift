@@ -1,14 +1,6 @@
 import SwiftUI
 import RepoPromptRemoteProtocol
 
-private enum RemoteWorkflowCardHeightPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 enum RemoteWorkflowCatalogOrdering {
     static func ordered(_ workflows: [RemoteWorkflowDescriptor]) -> [RemoteWorkflowDescriptor] {
         guard workflows.contains(where: { $0.featuredRank != nil }) else {
@@ -42,7 +34,11 @@ struct RemoteWorkflowLaunchView: View {
     @State private var selectedWorkflowID: String?
     @State private var interviewFirst = false
     @State private var showsAllWorkflows = false
-    @State private var workflowCardHeight: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 480 : 315), spacing: 12, alignment: .top)]
+    }
 
     private let workflowCardMinimumHeight: CGFloat = 112
 
@@ -67,6 +63,9 @@ struct RemoteWorkflowLaunchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 5) {
+                    Label(workspace.name, systemImage: "folder")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
                     Text("What are we building?")
                         .font(.largeTitle.bold())
                 }
@@ -78,7 +77,7 @@ struct RemoteWorkflowLaunchView: View {
                 } else {
                     defaultWorkflowCard
 
-                    VStack(alignment: .leading, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(primaryWorkflows, id: \.id) { workflow in
                             workflowCard(workflow)
                         }
@@ -86,7 +85,7 @@ struct RemoteWorkflowLaunchView: View {
 
                     if !remainingWorkflows.isEmpty {
                         DisclosureGroup("All workflows", isExpanded: $showsAllWorkflows) {
-                            VStack(alignment: .leading, spacing: 12) {
+                            LazyVGrid(columns: columns, spacing: 12) {
                                 ForEach(remainingWorkflows, id: \.id) { workflow in
                                     workflowCard(workflow)
                                 }
@@ -100,6 +99,8 @@ struct RemoteWorkflowLaunchView: View {
             .padding(.horizontal, 18)
             .padding(.top, 4)
             .padding(.bottom, 18)
+            .frame(maxWidth: RemoteConversationLayout.maxWidth)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .remoteChatComposer(
@@ -109,11 +110,8 @@ struct RemoteWorkflowLaunchView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
             }
-        }
-        .onPreferenceChange(RemoteWorkflowCardHeightPreferenceKey.self) { height in
-            guard height > 0, abs(workflowCardHeight - height) > 0.5 else { return }
-            workflowCardHeight = height
         }
         .onChange(of: model.workflowCatalog) { _, catalog in
             selectedWorkflowID = RemoteWorkflowCatalogOrdering.reconciledSelection(
@@ -245,7 +243,7 @@ struct RemoteWorkflowLaunchView: View {
             .padding(14)
             .frame(
                 maxWidth: .infinity,
-                minHeight: max(workflowCardHeight, workflowCardMinimumHeight),
+                minHeight: workflowCardMinimumHeight,
                 alignment: .topLeading
             )
             .background(
@@ -258,14 +256,6 @@ struct RemoteWorkflowLaunchView: View {
                         selectedWorkflowID == workflow.id ? accent.opacity(0.65) : Color.secondary.opacity(0.15),
                         lineWidth: 1
                     )
-            }
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: RemoteWorkflowCardHeightPreferenceKey.self,
-                        value: proxy.size.height
-                    )
-                }
             }
         }
         .buttonStyle(.plain)

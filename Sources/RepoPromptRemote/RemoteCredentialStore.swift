@@ -11,7 +11,7 @@ enum RemoteCredentialStoreError: LocalizedError {
         case .invalidKeychainData:
             "The saved pairing could not be read. Retry Keychain or reset pairing."
         case let .keychain(status):
-            "Pairing could not be accessed in Keychain (status \(status)). Unlock the phone and retry."
+            "Pairing could not be accessed in Keychain (status \(status)). Unlock the device and retry."
         }
     }
 }
