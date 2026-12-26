@@ -1,7 +1,27 @@
-import Compression
+// Compression (LZFSE) is an Apple-framework optimization: `encode` returning
+// nil keeps the legacy uncompressed wire format, so non-Apple platforms
+// simply never compress. Decoding an LZFSE payload requires the Apple
+// framework and throws malformedPayload elsewhere (remote pairing snapshots
+// are produced/consumed by the macOS networking layer).
+#if canImport(Compression)
+    import Compression
+#endif
+
 import Foundation
 
 enum RemoteSnapshotCompression {
+    #if !canImport(Compression)
+        static func encode(_ source: Data) -> Data? {
+            _ = source
+            return nil
+        }
+
+        static func decode(_ source: Data, expectedBytes: Int) throws -> Data {
+            _ = source
+            _ = expectedBytes
+            throw RemoteWireContractError.malformedPayload
+        }
+    #else
     static func encode(_ source: Data) -> Data? {
         let capacity = source.count
         guard (1 ... RemoteWireProtocol.maximumSnapshotJSONBytes).contains(capacity) else { return nil }
@@ -42,4 +62,5 @@ enum RemoteSnapshotCompression {
         destination.count = written
         return destination
     }
+    #endif
 }
