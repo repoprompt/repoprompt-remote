@@ -8,8 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		000C6F928DBB177D240F9339 /* RemoteReadOnlyClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 470D290AF8A140BD32DF1175 /* RemoteReadOnlyClientTests.swift */; };
+		054B87423B369A94D4343B0C /* RemoteNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5648AA3E2A17007C2B832EDB /* RemoteNotificationManager.swift */; };
 		0D2C288EAFCDE2077CAD729E /* WorkspaceVoiceWidgetSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FA3D452F144F9A1749887FC /* WorkspaceVoiceWidgetSelection.swift */; };
 		0DA1B56526836282FB649CEA /* RemoteGatewayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F6E6B94165C3C59ED6A712E /* RemoteGatewayClient.swift */; };
+		122E5A3453EB166E8E05476F /* RemoteChatComposerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA599E4CA9D19ACFBD900380 /* RemoteChatComposerViews.swift */; };
 		1493FC60DA243269CA595E37 /* RemoteModelCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A66CF0DAB228F6671866F11 /* RemoteModelCatalogTests.swift */; };
 		1A94007F883BE5A33D8994DD /* WorkspaceVoiceWidgetSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CAB4752BA6578238C7F66BE /* WorkspaceVoiceWidgetSelectionTests.swift */; };
 		1CF74E7D8B7EB166D6B41CE9 /* RemoteIrohIdentityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4D49FCEAF613384E51D179 /* RemoteIrohIdentityStore.swift */; };
@@ -20,29 +22,39 @@
 		2874FED6E5A20C465F709569 /* RemoteSnapshotReducer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56F00D1D9CA144F589A3B128 /* RemoteSnapshotReducer.swift */; };
 		293ED8626CC7996DF368D834 /* RemoteIrohFoundationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23BE5805AB980D68FB96809D /* RemoteIrohFoundationTests.swift */; };
 		2B0137D5CD737461F4B7CAD7 /* RemoteNotificationDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 903ED92338FD578C6DD3A18D /* RemoteNotificationDelegate.swift */; };
+		358636B62E9111667DDC9277 /* RemoteConnectionSupervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E08C61DA5B6B1478FBDAE72 /* RemoteConnectionSupervisor.swift */; };
 		359A91E52C12021BB187FE45 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E0EEF192A172A3699645318 /* RootView.swift */; };
+		36130A3D62D91BDA7F3C2D4A /* RemotePairingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 302E8EA07AE2763EE1818714 /* RemotePairingCoordinator.swift */; };
+		3A205CBAAFD5AE107F6338F8 /* RemoteNavigationDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5772CF368AF643B724EF920C /* RemoteNavigationDrawer.swift */; };
 		3AA83C97B93E70381E16E988 /* RepoPromptRemoteWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9A026254213A90414D44FC02 /* RepoPromptRemoteWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3F18D21D47F9F16E5110473B /* RepoPromptRemoteNetworking in Frameworks */ = {isa = PBXBuildFile; productRef = DB98CE3585FEFF9139E586E4 /* RepoPromptRemoteNetworking */; };
 		424AC13BF37D64F6C87EA803 /* RemoteComposerDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB407EFAA70B76249F25CFD8 /* RemoteComposerDraft.swift */; };
 		53555D4F411B935F83471852 /* RemoteWorkspaceVoiceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F141577DF3AD9788551C19C /* RemoteWorkspaceVoiceView.swift */; };
 		5577F80E345D0F24108218DA /* RemoteModelPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE9E5FB4609FA50C9BC692A /* RemoteModelPicker.swift */; };
 		5C6B73E7B6EF8356E33D87AD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B2C6F2A38764CE8EF1A30C5C /* Assets.xcassets */; };
-		6064E2F909B033D4CB08305C /* RemoteTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF0C3A53BDD1A546414AF4D4 /* RemoteTabView.swift */; };
+		5F8AB7E318E26B61050F777F /* RemoteMarkdownViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 354325F38D42DAD0FBDA0740 /* RemoteMarkdownViews.swift */; };
+		607FC41B2C461D4340C682C6 /* RemoteStoreDecompositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29963F702B4466141C0A236B /* RemoteStoreDecompositionTests.swift */; };
 		64A559A1E0CD3B0D7E05D30C /* RemoteCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 623851E6EB5BBAB2877B1159 /* RemoteCredentialStore.swift */; };
+		666807C63380AA4373854986 /* RemoteWorkspacePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 846727CD488DE3EDD5FB0F5B /* RemoteWorkspacePicker.swift */; };
 		6A2853456826BC517B29BC35 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = F529AEAAE6E8C8DF9A6DE5ED /* WebRTC */; };
 		6C2669FE2221F8A72818AE10 /* RemoteTranscriptPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49177B586584F009F6C5B105 /* RemoteTranscriptPresentation.swift */; };
 		6F97D4707DE71F580ACAD266 /* RemoteMobileShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD4002D9D4983164EB1FD0D /* RemoteMobileShell.swift */; };
 		7BB90B7C639FA3239901F959 /* RemoteAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04395513075E87717C94213B /* RemoteAppModel.swift */; };
 		8156B100843EBD97B318DD85 /* RemoteModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 250C1C86B3739F8F7AC51CFF /* RemoteModelCatalog.swift */; };
-		9A89D01B1FB5B77D0C0DA5F8 /* RemoteTranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCE4DCAC948BE733BF48A48 /* RemoteTranscriptView.swift */; };
+		8EF71BB4FE36B5794B3CA69B /* RemoteTranscriptNarrativeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A622643A294B9CA1649EF49A /* RemoteTranscriptNarrativeViews.swift */; };
+		973821697418265C40064658 /* RemoteChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A6D60AC1F0128EFA0746FE8 /* RemoteChatView.swift */; };
 		9D7DE4E95E4892D2D5453FE2 /* RemoteUnpairCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB452D925881CC69C7A91866 /* RemoteUnpairCoordinator.swift */; };
 		9FE7746F3045F60D704F2C07 /* RemoteAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFD32A49F4538AF687DE1129 /* RemoteAppearance.swift */; };
 		A1FB73BC8F5F41CD7BE57F96 /* RemotePairingTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A19589CEF7F12540FA3F7E0 /* RemotePairingTelemetry.swift */; };
 		AD8C846E223E165A5114BDBC /* RemotePairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA570CB291EFFF595B985E2 /* RemotePairing.swift */; };
+		B0DCBA5609B032B88F6E8153 /* RemoteSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53D5D115AA8C54714F7CAE5A /* RemoteSessionStore.swift */; };
+		BC4EDAB64EB0DA6E5E71D3AC /* RemoteNavigationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98803F425B5B478E6DE05486 /* RemoteNavigationCoordinator.swift */; };
 		BE5B62733F425F1DD5E743CC /* RemoteInteractionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BB706F621CCDBC66A5EF89 /* RemoteInteractionCard.swift */; };
 		C0105B52C8025271DE24B21C /* RemoteModelProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09925835CDFE17D38F84BED /* RemoteModelProjectionTests.swift */; };
 		C5A161F78F81D871AB065F63 /* RemoteAttachmentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53671A8EB4D676B03E2D2877 /* RemoteAttachmentPicker.swift */; };
+		CCBE81D3CD270B9F705F9FFF /* RemoteCommandDispatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C52FC863D24A4511F4C5C0 /* RemoteCommandDispatcher.swift */; };
 		D00DF15172DF2E989DEACB6B /* Sentry-Dynamic in Frameworks */ = {isa = PBXBuildFile; productRef = E24CD641550DEDB0858A6D5D /* Sentry-Dynamic */; };
+		D0348547CD7E2F73A2D27748 /* RemoteTranscriptScrollState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E8ADFF20DE80D6FD46628F /* RemoteTranscriptScrollState.swift */; };
 		D144F36662E90FEF7E0A6AD2 /* RemoteComposerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA02A11352F8A6D7D831BD2A /* RemoteComposerPolicy.swift */; };
 		D4790DF2514AF316255F58C5 /* WorkspaceVoiceWidgetSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FA3D452F144F9A1749887FC /* WorkspaceVoiceWidgetSelection.swift */; };
 		DBB1D67FD174665A93CC5A59 /* WorkspaceVoiceShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB0621E67750873777A942C7 /* WorkspaceVoiceShortcuts.swift */; };
@@ -50,11 +62,16 @@
 		DE88CA30CF7A250B3C7D250D /* RepoPromptRemoteNetworking in Frameworks */ = {isa = PBXBuildFile; productRef = E9FAD3AE0F5E68C6AF231FD1 /* RepoPromptRemoteNetworking */; };
 		DF3911D75542BD3CE3DE81AE /* RemoteTranscriptTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1182B8B339DF60C8EB9DD7E5 /* RemoteTranscriptTimeline.swift */; };
 		E223C4A4048DACC2B846D1B5 /* RemoteTranscriptPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41690A75F0A8B58EE2B740F /* RemoteTranscriptPresentationTests.swift */; };
+		E6A8370F462B9F2D90EB7A0C /* RemoteImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C403D4A72619DBCFBC0E995 /* RemoteImageLoader.swift */; };
+		ECF8DD2D3A17D8CBDB2901C5 /* RemoteSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD06FBF9961424E40540567 /* RemoteSettingsView.swift */; };
 		ED7114DA949E905D4EE7E143 /* WorkspaceVoiceLaunchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4821ABA05B66628E01AE43B9 /* WorkspaceVoiceLaunchLink.swift */; };
 		ED7C94CEDD4A9442FC2F9AF5 /* RemoteWorkspaceVoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7440F6997D01AB726FDD0031 /* RemoteWorkspaceVoiceController.swift */; };
 		F134F8673EBCD3BDDF6378B6 /* WorkspaceVoiceLaunchLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68818421CD4AB81A0F39244D /* WorkspaceVoiceLaunchLinkTests.swift */; };
+		F71665A0F86B64E468C9EA3D /* RemoteTranscriptActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 209CEE1E23EEE46ACA928D55 /* RemoteTranscriptActivityViews.swift */; };
 		F881271DF2DF6EB738E63327 /* RemoteChatDetailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35934FE71CD397FC1E3056A7 /* RemoteChatDetailsView.swift */; };
+		FD0C1B2D6262A5B2E59B63A9 /* RemoteConnectionPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836F61BF518A52312369EAF5 /* RemoteConnectionPresentation.swift */; };
 		FE0FC9A9E054DAB3BF4524B7 /* RemoteChatSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 297FB3D79D12737A4B6EE497 /* RemoteChatSidebar.swift */; };
+		FE54295800100F31B226DB38 /* RemoteTranscriptStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E97D5A19DDF70CA5CB34A1E /* RemoteTranscriptStore.swift */; };
 		FF997B6C82A0F55FE041087F /* RepoPromptRemoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F991FE43751DDC854D08D07 /* RepoPromptRemoteApp.swift */; };
 		FFCF150646C3FB3CFE172280 /* RemoteSessionStatusPlate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0E513FA2AF090C3827A3928 /* RemoteSessionStatusPlate.swift */; };
 /* End PBXBuildFile section */
@@ -97,33 +114,51 @@
 		1D4D49FCEAF613384E51D179 /* RemoteIrohIdentityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteIrohIdentityStore.swift; sourceTree = "<group>"; };
 		1E0EEF192A172A3699645318 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		1F141577DF3AD9788551C19C /* RemoteWorkspaceVoiceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspaceVoiceView.swift; sourceTree = "<group>"; };
+		209CEE1E23EEE46ACA928D55 /* RemoteTranscriptActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptActivityViews.swift; sourceTree = "<group>"; };
 		23BE5805AB980D68FB96809D /* RemoteIrohFoundationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteIrohFoundationTests.swift; sourceTree = "<group>"; };
 		250C1C86B3739F8F7AC51CFF /* RemoteModelCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModelCatalog.swift; sourceTree = "<group>"; };
+		27C52FC863D24A4511F4C5C0 /* RemoteCommandDispatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCommandDispatcher.swift; sourceTree = "<group>"; };
 		297FB3D79D12737A4B6EE497 /* RemoteChatSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatSidebar.swift; sourceTree = "<group>"; };
+		29963F702B4466141C0A236B /* RemoteStoreDecompositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStoreDecompositionTests.swift; sourceTree = "<group>"; };
+		2C403D4A72619DBCFBC0E995 /* RemoteImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteImageLoader.swift; sourceTree = "<group>"; };
 		2CAB4752BA6578238C7F66BE /* WorkspaceVoiceWidgetSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceWidgetSelectionTests.swift; sourceTree = "<group>"; };
+		302E8EA07AE2763EE1818714 /* RemotePairingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePairingCoordinator.swift; sourceTree = "<group>"; };
+		354325F38D42DAD0FBDA0740 /* RemoteMarkdownViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteMarkdownViews.swift; sourceTree = "<group>"; };
 		35934FE71CD397FC1E3056A7 /* RemoteChatDetailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatDetailsView.swift; sourceTree = "<group>"; };
 		39BB706F621CCDBC66A5EF89 /* RemoteInteractionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInteractionCard.swift; sourceTree = "<group>"; };
 		3EEBC430636B0FDB1FCCF966 /* RemoteComposerDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteComposerDraftTests.swift; sourceTree = "<group>"; };
 		470D290AF8A140BD32DF1175 /* RemoteReadOnlyClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteReadOnlyClientTests.swift; sourceTree = "<group>"; };
 		4821ABA05B66628E01AE43B9 /* WorkspaceVoiceLaunchLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceLaunchLink.swift; sourceTree = "<group>"; };
 		49177B586584F009F6C5B105 /* RemoteTranscriptPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptPresentation.swift; sourceTree = "<group>"; };
+		4A6D60AC1F0128EFA0746FE8 /* RemoteChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatView.swift; sourceTree = "<group>"; };
+		4E97D5A19DDF70CA5CB34A1E /* RemoteTranscriptStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptStore.swift; sourceTree = "<group>"; };
 		52104ACAF380D173053E5060 /* RepoPromptRemoteWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RepoPromptRemoteWidget.entitlements; sourceTree = "<group>"; };
 		53671A8EB4D676B03E2D2877 /* RemoteAttachmentPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAttachmentPicker.swift; sourceTree = "<group>"; };
+		53D5D115AA8C54714F7CAE5A /* RemoteSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionStore.swift; sourceTree = "<group>"; };
+		5648AA3E2A17007C2B832EDB /* RemoteNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNotificationManager.swift; sourceTree = "<group>"; };
 		56F00D1D9CA144F589A3B128 /* RemoteSnapshotReducer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSnapshotReducer.swift; sourceTree = "<group>"; };
+		5772CF368AF643B724EF920C /* RemoteNavigationDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNavigationDrawer.swift; sourceTree = "<group>"; };
 		623851E6EB5BBAB2877B1159 /* RemoteCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCredentialStore.swift; sourceTree = "<group>"; };
 		68818421CD4AB81A0F39244D /* WorkspaceVoiceLaunchLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceLaunchLinkTests.swift; sourceTree = "<group>"; };
 		6A19589CEF7F12540FA3F7E0 /* RemotePairingTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePairingTelemetry.swift; sourceTree = "<group>"; };
+		6BD06FBF9961424E40540567 /* RemoteSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSettingsView.swift; sourceTree = "<group>"; };
+		6E08C61DA5B6B1478FBDAE72 /* RemoteConnectionSupervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteConnectionSupervisor.swift; sourceTree = "<group>"; };
 		6F6E6B94165C3C59ED6A712E /* RemoteGatewayClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteGatewayClient.swift; sourceTree = "<group>"; };
 		7440F6997D01AB726FDD0031 /* RemoteWorkspaceVoiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspaceVoiceController.swift; sourceTree = "<group>"; };
 		7F991FE43751DDC854D08D07 /* RepoPromptRemoteApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepoPromptRemoteApp.swift; sourceTree = "<group>"; };
 		7FA3D452F144F9A1749887FC /* WorkspaceVoiceWidgetSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceWidgetSelection.swift; sourceTree = "<group>"; };
+		836F61BF518A52312369EAF5 /* RemoteConnectionPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteConnectionPresentation.swift; sourceTree = "<group>"; };
+		846727CD488DE3EDD5FB0F5B /* RemoteWorkspacePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkspacePicker.swift; sourceTree = "<group>"; };
 		892148190E9B0247201AFB98 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		903ED92338FD578C6DD3A18D /* RemoteNotificationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNotificationDelegate.swift; sourceTree = "<group>"; };
 		95947826991694030F118CFE /* RemoteWorkflowLaunchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorkflowLaunchView.swift; sourceTree = "<group>"; };
+		98803F425B5B478E6DE05486 /* RemoteNavigationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNavigationCoordinator.swift; sourceTree = "<group>"; };
 		9A026254213A90414D44FC02 /* RepoPromptRemoteWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = RepoPromptRemoteWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9AA570CB291EFFF595B985E2 /* RemotePairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePairing.swift; sourceTree = "<group>"; };
 		9BC76238D2394EC1A72CEE82 /* repoprompt-remote */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "repoprompt-remote"; path = .; sourceTree = SOURCE_ROOT; };
 		A41690A75F0A8B58EE2B740F /* RemoteTranscriptPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptPresentationTests.swift; sourceTree = "<group>"; };
+		A622643A294B9CA1649EF49A /* RemoteTranscriptNarrativeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptNarrativeViews.swift; sourceTree = "<group>"; };
+		AA599E4CA9D19ACFBD900380 /* RemoteChatComposerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatComposerViews.swift; sourceTree = "<group>"; };
 		AB452D925881CC69C7A91866 /* RemoteUnpairCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteUnpairCoordinator.swift; sourceTree = "<group>"; };
 		B2C6F2A38764CE8EF1A30C5C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB407EFAA70B76249F25CFD8 /* RemoteComposerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteComposerDraft.swift; sourceTree = "<group>"; };
@@ -132,13 +167,12 @@
 		CD57CB93DF679D303BFB1251 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CFD32A49F4538AF687DE1129 /* RemoteAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAppearance.swift; sourceTree = "<group>"; };
 		D09925835CDFE17D38F84BED /* RemoteModelProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModelProjectionTests.swift; sourceTree = "<group>"; };
+		D5E8ADFF20DE80D6FD46628F /* RemoteTranscriptScrollState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptScrollState.swift; sourceTree = "<group>"; };
 		DCD4002D9D4983164EB1FD0D /* RemoteMobileShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteMobileShell.swift; sourceTree = "<group>"; };
 		E0E513FA2AF090C3827A3928 /* RemoteSessionStatusPlate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionStatusPlate.swift; sourceTree = "<group>"; };
 		E60E4E83DBEEEDCB95119DB1 /* RepoPromptRemote.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RepoPromptRemote.Release.entitlements; sourceTree = "<group>"; };
 		E8E1145E9464F2CE7590D263 /* StartVoiceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartVoiceWidget.swift; sourceTree = "<group>"; };
 		EB0621E67750873777A942C7 /* WorkspaceVoiceShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceShortcuts.swift; sourceTree = "<group>"; };
-		EBCE4DCAC948BE733BF48A48 /* RemoteTranscriptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptView.swift; sourceTree = "<group>"; };
-		EF0C3A53BDD1A546414AF4D4 /* RemoteTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTabView.swift; sourceTree = "<group>"; };
 		F0848AD1E617300421A4B4BE /* RepoPromptRemote.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RepoPromptRemote.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F21736F4CB4F7F9402069AEB /* RemoteSessionNavigationProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionNavigationProjection.swift; sourceTree = "<group>"; };
 		FF86A5C5B4F17115DC350CBC /* RepoPromptRemoteTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RepoPromptRemoteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -183,6 +217,7 @@
 				1A66CF0DAB228F6671866F11 /* RemoteModelCatalogTests.swift */,
 				D09925835CDFE17D38F84BED /* RemoteModelProjectionTests.swift */,
 				470D290AF8A140BD32DF1175 /* RemoteReadOnlyClientTests.swift */,
+				29963F702B4466141C0A236B /* RemoteStoreDecompositionTests.swift */,
 				A41690A75F0A8B58EE2B740F /* RemoteTranscriptPresentationTests.swift */,
 				68818421CD4AB81A0F39244D /* WorkspaceVoiceLaunchLinkTests.swift */,
 				2CAB4752BA6578238C7F66BE /* WorkspaceVoiceWidgetSelectionTests.swift */,
@@ -242,29 +277,45 @@
 				CFD32A49F4538AF687DE1129 /* RemoteAppearance.swift */,
 				04395513075E87717C94213B /* RemoteAppModel.swift */,
 				53671A8EB4D676B03E2D2877 /* RemoteAttachmentPicker.swift */,
+				AA599E4CA9D19ACFBD900380 /* RemoteChatComposerViews.swift */,
 				35934FE71CD397FC1E3056A7 /* RemoteChatDetailsView.swift */,
 				297FB3D79D12737A4B6EE497 /* RemoteChatSidebar.swift */,
+				4A6D60AC1F0128EFA0746FE8 /* RemoteChatView.swift */,
+				27C52FC863D24A4511F4C5C0 /* RemoteCommandDispatcher.swift */,
 				BB407EFAA70B76249F25CFD8 /* RemoteComposerDraft.swift */,
 				CA02A11352F8A6D7D831BD2A /* RemoteComposerPolicy.swift */,
+				836F61BF518A52312369EAF5 /* RemoteConnectionPresentation.swift */,
+				6E08C61DA5B6B1478FBDAE72 /* RemoteConnectionSupervisor.swift */,
 				623851E6EB5BBAB2877B1159 /* RemoteCredentialStore.swift */,
 				6F6E6B94165C3C59ED6A712E /* RemoteGatewayClient.swift */,
+				2C403D4A72619DBCFBC0E995 /* RemoteImageLoader.swift */,
 				39BB706F621CCDBC66A5EF89 /* RemoteInteractionCard.swift */,
 				1D4D49FCEAF613384E51D179 /* RemoteIrohIdentityStore.swift */,
+				354325F38D42DAD0FBDA0740 /* RemoteMarkdownViews.swift */,
 				DCD4002D9D4983164EB1FD0D /* RemoteMobileShell.swift */,
 				250C1C86B3739F8F7AC51CFF /* RemoteModelCatalog.swift */,
 				FFE9E5FB4609FA50C9BC692A /* RemoteModelPicker.swift */,
+				98803F425B5B478E6DE05486 /* RemoteNavigationCoordinator.swift */,
+				5772CF368AF643B724EF920C /* RemoteNavigationDrawer.swift */,
 				903ED92338FD578C6DD3A18D /* RemoteNotificationDelegate.swift */,
+				5648AA3E2A17007C2B832EDB /* RemoteNotificationManager.swift */,
 				9AA570CB291EFFF595B985E2 /* RemotePairing.swift */,
+				302E8EA07AE2763EE1818714 /* RemotePairingCoordinator.swift */,
 				6A19589CEF7F12540FA3F7E0 /* RemotePairingTelemetry.swift */,
 				F21736F4CB4F7F9402069AEB /* RemoteSessionNavigationProjection.swift */,
 				E0E513FA2AF090C3827A3928 /* RemoteSessionStatusPlate.swift */,
+				53D5D115AA8C54714F7CAE5A /* RemoteSessionStore.swift */,
+				6BD06FBF9961424E40540567 /* RemoteSettingsView.swift */,
 				56F00D1D9CA144F589A3B128 /* RemoteSnapshotReducer.swift */,
-				EF0C3A53BDD1A546414AF4D4 /* RemoteTabView.swift */,
+				209CEE1E23EEE46ACA928D55 /* RemoteTranscriptActivityViews.swift */,
+				A622643A294B9CA1649EF49A /* RemoteTranscriptNarrativeViews.swift */,
 				49177B586584F009F6C5B105 /* RemoteTranscriptPresentation.swift */,
+				D5E8ADFF20DE80D6FD46628F /* RemoteTranscriptScrollState.swift */,
+				4E97D5A19DDF70CA5CB34A1E /* RemoteTranscriptStore.swift */,
 				1182B8B339DF60C8EB9DD7E5 /* RemoteTranscriptTimeline.swift */,
-				EBCE4DCAC948BE733BF48A48 /* RemoteTranscriptView.swift */,
 				AB452D925881CC69C7A91866 /* RemoteUnpairCoordinator.swift */,
 				95947826991694030F118CFE /* RemoteWorkflowLaunchView.swift */,
+				846727CD488DE3EDD5FB0F5B /* RemoteWorkspacePicker.swift */,
 				7440F6997D01AB726FDD0031 /* RemoteWorkspaceVoiceController.swift */,
 				1F141577DF3AD9788551C19C /* RemoteWorkspaceVoiceView.swift */,
 				CADF2E0CE59D2AA158401B01 /* RepoPromptRemote.entitlements */,
@@ -433,29 +484,45 @@
 				7BB90B7C639FA3239901F959 /* RemoteAppModel.swift in Sources */,
 				9FE7746F3045F60D704F2C07 /* RemoteAppearance.swift in Sources */,
 				C5A161F78F81D871AB065F63 /* RemoteAttachmentPicker.swift in Sources */,
+				122E5A3453EB166E8E05476F /* RemoteChatComposerViews.swift in Sources */,
 				F881271DF2DF6EB738E63327 /* RemoteChatDetailsView.swift in Sources */,
 				FE0FC9A9E054DAB3BF4524B7 /* RemoteChatSidebar.swift in Sources */,
+				973821697418265C40064658 /* RemoteChatView.swift in Sources */,
+				CCBE81D3CD270B9F705F9FFF /* RemoteCommandDispatcher.swift in Sources */,
 				424AC13BF37D64F6C87EA803 /* RemoteComposerDraft.swift in Sources */,
 				D144F36662E90FEF7E0A6AD2 /* RemoteComposerPolicy.swift in Sources */,
+				FD0C1B2D6262A5B2E59B63A9 /* RemoteConnectionPresentation.swift in Sources */,
+				358636B62E9111667DDC9277 /* RemoteConnectionSupervisor.swift in Sources */,
 				64A559A1E0CD3B0D7E05D30C /* RemoteCredentialStore.swift in Sources */,
 				0DA1B56526836282FB649CEA /* RemoteGatewayClient.swift in Sources */,
+				E6A8370F462B9F2D90EB7A0C /* RemoteImageLoader.swift in Sources */,
 				BE5B62733F425F1DD5E743CC /* RemoteInteractionCard.swift in Sources */,
 				1CF74E7D8B7EB166D6B41CE9 /* RemoteIrohIdentityStore.swift in Sources */,
+				5F8AB7E318E26B61050F777F /* RemoteMarkdownViews.swift in Sources */,
 				6F97D4707DE71F580ACAD266 /* RemoteMobileShell.swift in Sources */,
 				8156B100843EBD97B318DD85 /* RemoteModelCatalog.swift in Sources */,
 				5577F80E345D0F24108218DA /* RemoteModelPicker.swift in Sources */,
+				BC4EDAB64EB0DA6E5E71D3AC /* RemoteNavigationCoordinator.swift in Sources */,
+				3A205CBAAFD5AE107F6338F8 /* RemoteNavigationDrawer.swift in Sources */,
 				2B0137D5CD737461F4B7CAD7 /* RemoteNotificationDelegate.swift in Sources */,
+				054B87423B369A94D4343B0C /* RemoteNotificationManager.swift in Sources */,
 				AD8C846E223E165A5114BDBC /* RemotePairing.swift in Sources */,
+				36130A3D62D91BDA7F3C2D4A /* RemotePairingCoordinator.swift in Sources */,
 				A1FB73BC8F5F41CD7BE57F96 /* RemotePairingTelemetry.swift in Sources */,
 				27221FD8AC6ED19BA066891B /* RemoteSessionNavigationProjection.swift in Sources */,
 				FFCF150646C3FB3CFE172280 /* RemoteSessionStatusPlate.swift in Sources */,
+				B0DCBA5609B032B88F6E8153 /* RemoteSessionStore.swift in Sources */,
+				ECF8DD2D3A17D8CBDB2901C5 /* RemoteSettingsView.swift in Sources */,
 				2874FED6E5A20C465F709569 /* RemoteSnapshotReducer.swift in Sources */,
-				6064E2F909B033D4CB08305C /* RemoteTabView.swift in Sources */,
+				F71665A0F86B64E468C9EA3D /* RemoteTranscriptActivityViews.swift in Sources */,
+				8EF71BB4FE36B5794B3CA69B /* RemoteTranscriptNarrativeViews.swift in Sources */,
 				6C2669FE2221F8A72818AE10 /* RemoteTranscriptPresentation.swift in Sources */,
+				D0348547CD7E2F73A2D27748 /* RemoteTranscriptScrollState.swift in Sources */,
+				FE54295800100F31B226DB38 /* RemoteTranscriptStore.swift in Sources */,
 				DF3911D75542BD3CE3DE81AE /* RemoteTranscriptTimeline.swift in Sources */,
-				9A89D01B1FB5B77D0C0DA5F8 /* RemoteTranscriptView.swift in Sources */,
 				9D7DE4E95E4892D2D5453FE2 /* RemoteUnpairCoordinator.swift in Sources */,
 				1DDFEF8DF134D51674495826 /* RemoteWorkflowLaunchView.swift in Sources */,
+				666807C63380AA4373854986 /* RemoteWorkspacePicker.swift in Sources */,
 				ED7C94CEDD4A9442FC2F9AF5 /* RemoteWorkspaceVoiceController.swift in Sources */,
 				53555D4F411B935F83471852 /* RemoteWorkspaceVoiceView.swift in Sources */,
 				FF997B6C82A0F55FE041087F /* RepoPromptRemoteApp.swift in Sources */,
@@ -475,6 +542,7 @@
 				1493FC60DA243269CA595E37 /* RemoteModelCatalogTests.swift in Sources */,
 				C0105B52C8025271DE24B21C /* RemoteModelProjectionTests.swift in Sources */,
 				000C6F928DBB177D240F9339 /* RemoteReadOnlyClientTests.swift in Sources */,
+				607FC41B2C461D4340C682C6 /* RemoteStoreDecompositionTests.swift in Sources */,
 				E223C4A4048DACC2B846D1B5 /* RemoteTranscriptPresentationTests.swift in Sources */,
 				F134F8673EBCD3BDDF6378B6 /* WorkspaceVoiceLaunchLinkTests.swift in Sources */,
 				1A94007F883BE5A33D8994DD /* WorkspaceVoiceWidgetSelectionTests.swift in Sources */,

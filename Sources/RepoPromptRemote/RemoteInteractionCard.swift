@@ -1,20 +1,26 @@
-import SwiftUI
 import RepoPromptRemoteProtocol
+import SwiftUI
 
 struct RemoteInteractionCard: View {
     @EnvironmentObject private var model: RemoteAppModel
+    @Environment(RemoteCommandDispatcher.self) private var commandDispatcher
+    @Environment(RemoteSessionStore.self) private var sessionStore
 
     let session: SessionRow
     let interaction: RemoteInteractionSummary
 
     @State private var response = ""
     @State private var pendingCommandID: UUID?
+    @State private var handledAcceptedCommandID: UUID?
     @State private var awaitingRefresh = false
+    @State private var submissionError: String?
+    @State private var acceptedSubmissionCount = 0
 
     private var isApproval: Bool { interaction.kind == .approval }
     private var isSecure: Bool {
         interaction.requiresSecureEntry || interaction.kind == .secretInput
     }
+    private var isSubmitting: Bool { pendingCommandID != nil || awaitingRefresh }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -27,6 +33,21 @@ struct RemoteInteractionCard: View {
 
             if interaction.questionnaire == nil, let prompt = interaction.prompt, !prompt.isEmpty {
                 RemoteMarkdownText(markdown: prompt)
+            }
+
+            if let submissionError {
+                HStack(spacing: 6) {
+                    Label(submissionError, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(Color.remoteFailure)
+                    Spacer(minLength: 4)
+                    Button("Refresh") {
+                        self.submissionError = nil
+                        model.refreshRemoteState()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                }
             }
 
             if let reason = interaction.responseUnavailableReason {
@@ -42,7 +63,11 @@ struct RemoteInteractionCard: View {
                         .buttonStyle(.borderedProminent)
                 }
             } else if let questionnaire = interaction.questionnaire, !questionnaire.questions.isEmpty {
-                RemoteQuestionnaireView(questionnaire: questionnaire, onSubmit: submitAnswers)
+                RemoteQuestionnaireView(
+                    questionnaire: questionnaire,
+                    acceptedSubmissionCount: acceptedSubmissionCount,
+                    onSubmit: submitAnswers
+                )
             } else {
                 let responseLabel: LocalizedStringKey = isSecure ? "Secure response" : "Response"
                 Group {
@@ -76,18 +101,64 @@ struct RemoteInteractionCard: View {
         .controlSize(.small)
         .padding(8)
         .background(Color.remoteWarmOrange.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-        .disabled(pendingCommandID != nil || awaitingRefresh)
-        .opacity(pendingCommandID != nil || awaitingRefresh ? 0.65 : 1)
-        .onChange(of: model.commandActivity) { _, activity in
-            guard let completion = activity.completion(for: pendingCommandID) else { return }
+        .disabled(isSubmitting)
+        .opacity(isSubmitting ? 0.65 : 1)
+        .onChange(of: interaction.id) { _, _ in
             pendingCommandID = nil
-            awaitingRefresh = completion.outcome == .accepted && interaction.questionnaire != nil
-            if completion.outcome == .accepted || isSecure { response = "" }
+            handledAcceptedCommandID = nil
+            awaitingRefresh = false
+            submissionError = nil
+            response = ""
+        }
+        .onChange(of: commandDispatcher.commandActivity) { _, activity in
+            handleCommandActivity(activity)
+        }
+        .onDisappear {
+            if isSecure { response = "" }
+        }
+    }
+
+    private func handleCommandActivity(_ activity: RemoteCommandActivityState) {
+        guard let commandID = pendingCommandID,
+              let completion = activity.completion(for: commandID)
+        else { return }
+        let stillRefreshing = activity.inFlightIDs.contains(commandID)
+
+        switch completion.outcome {
+        case .accepted:
+            if handledAcceptedCommandID != commandID {
+                handledAcceptedCommandID = commandID
+                response = ""
+                acceptedSubmissionCount &+= 1
+            }
+            if stillRefreshing {
+                // Keep the card locked for both approvals and questionnaires until
+                // `refreshSnapshot()` completes to prevent double-submission.
+                awaitingRefresh = true
+            } else {
+                let stillPending = sessionStore.session(id: session.id)?.pendingInteraction?.id == interaction.id
+                if stillPending {
+                    pendingCommandID = nil
+                    awaitingRefresh = false
+                    submissionError = "Response sent, but the request is still active. Refresh or try again."
+                } else {
+                    awaitingRefresh = true
+                }
+            }
+        case .rejected:
+            pendingCommandID = nil
+            awaitingRefresh = false
+            submissionError = "Your response wasn’t accepted. Check the details and try again."
+        case .failed:
+            pendingCommandID = nil
+            awaitingRefresh = false
+            submissionError = "Couldn’t send your response. Check your connection and try again."
         }
     }
 
     private func submit(decision: String? = nil) {
-        guard pendingCommandID == nil, let interactionID = UUID(uuidString: interaction.id) else { return }
+        guard !isSubmitting, let interactionID = UUID(uuidString: interaction.id) else { return }
+        submissionError = nil
         let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingCommandID = model.respond(
             sessionID: session.id,
@@ -100,7 +171,8 @@ struct RemoteInteractionCard: View {
     }
 
     private func submitAnswers(_ answers: [String: RemoteQuestionAnswer]) {
-        guard pendingCommandID == nil, !awaitingRefresh, let interactionID = UUID(uuidString: interaction.id) else { return }
+        guard !isSubmitting, let interactionID = UUID(uuidString: interaction.id) else { return }
+        submissionError = nil
         pendingCommandID = model.respond(
             sessionID: session.id, workspaceID: session.workspaceID,
             interactionID: interactionID, questionAnswers: answers
@@ -110,11 +182,13 @@ struct RemoteInteractionCard: View {
 
 private struct RemoteQuestionnaireView: View {
     let questionnaire: RemoteQuestionnaire
+    let acceptedSubmissionCount: Int
     let onSubmit: ([String: RemoteQuestionAnswer]) -> Void
 
     @State private var index = 0
     @State private var answers: [String: RemoteQuestionAnswer] = [:]
     @FocusState private var isAnswerFocused: Bool
+    @AccessibilityFocusState private var isQuestionFocused: Bool
 
     private var question: RemoteQuestionField { questionnaire.questions[index] }
     private var answer: RemoteQuestionAnswer { answers[question.id] ?? .init() }
@@ -127,6 +201,7 @@ private struct RemoteQuestionnaireView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($isQuestionFocused)
             }
 
             if index == 0, let context = questionnaire.context, !context.isEmpty {
@@ -175,6 +250,17 @@ private struct RemoteQuestionnaireView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!question.accepts(answer))
             }
+        }
+        .onChange(of: index) { _, _ in
+            DispatchQueue.main.async {
+                isQuestionFocused = true
+            }
+        }
+        .onChange(of: acceptedSubmissionCount) { _, _ in
+            clearSecretAnswers()
+        }
+        .onDisappear {
+            clearSecretAnswers()
         }
     }
 
@@ -266,6 +352,9 @@ private struct RemoteQuestionnaireView: View {
             return
         }
         onSubmit(answers)
+    }
+
+    private func clearSecretAnswers() {
         for question in questionnaire.questions where question.isSecret {
             answers.removeValue(forKey: question.id)
         }

@@ -13,21 +13,23 @@ public enum RemoteEventCoalescer {
     }
 
     public static func coalesce(_ events: [RemoteEvent]) -> [RemoteEvent] {
-        var result: [RemoteEvent] = []
-        var indexes: [Key: Int] = [:]
+        var lastIndexByKey: [Key: Int] = [:]
+        lastIndexByKey.reserveCapacity(events.count)
 
-        for event in events {
-            guard let key = key(for: event) else {
-                result.append(event)
+        for (index, event) in events.enumerated() {
+            if let key = key(for: event) {
+                lastIndexByKey[key] = index
+            }
+        }
+
+        var result: [RemoteEvent] = []
+        result.reserveCapacity(events.count)
+
+        for (index, event) in events.enumerated() {
+            if let key = key(for: event), lastIndexByKey[key] != index {
                 continue
             }
-
-            if let index = indexes[key] {
-                result[index] = event
-            } else {
-                indexes[key] = result.count
-                result.append(event)
-            }
+            result.append(event)
         }
         return result
     }

@@ -4,8 +4,8 @@ public enum RemoteWireProtocol {
     public static let currentVersion = 1
     public static let maximumClientFrameBytes = 1_048_576
     public static let maximumServerResponseFrameBytes = 8_388_608
-    /// Reserve capacity for the snapshot RPC envelope and both base64 layers.
-    public static let maximumSnapshotJSONBytes = maximumServerResponseFrameBytes / 8
+    /// Maximum uncompressed snapshot JSON size accepted for LZFSE compression and decompression.
+    public static let maximumSnapshotJSONBytes = 16 * 1_024 * 1_024
     public static let maximumEventFrameBytes = 1_048_576
     public static let maximumConcurrentRPCStreams = 8
     public static let maximumEventStreams = 1

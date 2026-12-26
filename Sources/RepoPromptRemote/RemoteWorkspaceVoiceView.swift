@@ -2,37 +2,80 @@ import RepoPromptRemoteProtocol
 import SwiftUI
 
 struct RemoteWorkspaceVoiceView: View {
+    @Environment(RemoteSessionStore.self) private var sessionStore
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
     @EnvironmentObject private var model: RemoteAppModel
     @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
 
-    let scope: RemoteWorkspaceVoiceController.Scope?
+    let selectedWorkspaceID: String?
+
+    /// Resolves the active voice scope reactively from `sessionStore` so reconnects,
+    /// workspace renames, and selection changes update immediately while the sheet is open.
+    private var liveScope: RemoteWorkspaceVoiceController.Scope? {
+        if voice.isInCall, let activeScope = voice.scope {
+            if let liveWorkspace = sessionStore.workspaces.first(where: { UUID(uuidString: $0.workspaceID) == activeScope.id }),
+               let refreshed = RemoteWorkspaceVoiceController.Scope(liveWorkspace)
+            {
+                return refreshed
+            }
+            return activeScope
+        }
+        let workspace = selectedWorkspaceID.flatMap { id in
+            sessionStore.workspaces.first(where: { $0.workspaceID == id })
+        } ?? sessionStore.workspaces.first(where: \.isOpen) ?? sessionStore.workspaces.first
+        return workspace.flatMap(RemoteWorkspaceVoiceController.Scope.init)
+    }
 
     private var unavailableReason: String? {
-        model.workspaceVoiceUnavailableReason(for: scope?.id)
+        _ = connectionSupervisor.connectionState
+        _ = sessionStore.workspaces
+        _ = sessionStore.agentCatalogMetadata
+        return model.workspaceVoiceUnavailableReason(for: liveScope?.id)
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             header
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
 
-            if let scope {
+            if let scope = liveScope {
                 Label(scope.name, systemImage: "folder")
                     .font(.footnote.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
             }
 
             switch voice.phase {
             case .idle:
-                startContent(message: "Talk to any chat in this workspace.", title: "Start voice")
+                ScrollView {
+                    startContent(message: "Talk to any chat in this workspace.", title: "Start voice")
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 16)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             case .connecting:
-                ProgressView(voice.connectionMessage ?? "Connecting to Codex voice…")
-                    .frame(maxHeight: .infinity)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ProgressView(voice.connectionMessage ?? "Connecting to Codex voice…")
+                            .multilineTextAlignment(.center)
+                            .padding(.vertical, 24)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
+                }
+                .scrollBounceBehavior(.basedOnSize)
                 endButton("Cancel")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
             case .connected:
                 liveContent
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Button {
                         voice.toggleMute()
                     } label: {
@@ -44,15 +87,19 @@ struct RemoteWorkspaceVoiceView: View {
                     .accessibilityLabel(voice.isMuted ? "Unmute microphone" : "Mute microphone")
                     endButton("End")
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             case let .failed(message):
-                startContent(message: message, title: "Try again")
+                ScrollView {
+                    startContent(message: message, title: "Try again")
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 16)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .font(.footnote)
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .presentationDetents(voice.phase == .connected ? [.fraction(0.55), .large] : [.height(260), .large])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -68,6 +115,7 @@ struct RemoteWorkspaceVoiceView: View {
                 Image(systemName: "chevron.down")
                     .font(.callout.weight(.semibold))
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Hide voice controls")
@@ -75,17 +123,16 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     private func startContent(message: String, title: String) -> some View {
-        VStack(spacing: 8) {
-            Spacer(minLength: 0)
+        VStack(spacing: 12) {
             Text(unavailableReason ?? message)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            if let scope, unavailableReason == nil {
+                .fixedSize(horizontal: false, vertical: true)
+            if let scope = liveScope, unavailableReason == nil {
                 startButton(title, scope: scope)
             }
-            Spacer(minLength: 0)
         }
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
     }
 
     private func startButton(_ title: String, scope: RemoteWorkspaceVoiceController.Scope) -> some View {
@@ -96,12 +143,14 @@ struct RemoteWorkspaceVoiceView: View {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 21, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 52, height: 52)
                     .background(Color.remoteWarmOrange, in: Circle())
-                Text(title).font(.footnote.weight(.semibold))
+                Text(title)
+                    .font(.footnote.weight(.semibold))
             }
             .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(voice.isEnding)
@@ -115,8 +164,10 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     private var workingChatLabel: String? {
-        guard let id = voice.workingChatID, let workspaceID = voice.scope?.id,
-              let chat = model.snapshot?.sessions.first(where: { $0.sessionID == id && UUID(uuidString: $0.workspaceID) == workspaceID })
+        guard let id = voice.workingChatID, let workspaceID = liveScope?.id,
+              let chat = sessionStore.snapshot?.sessions.first(where: {
+                  $0.sessionID == id && UUID(uuidString: $0.workspaceID) == workspaceID
+              })
         else { return nil }
         let name = chat.sessionName ?? "Chat"
         if chat.pendingInteraction?.kind == .approval { return "\(name) is waiting for approval" }
@@ -133,40 +184,90 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     private var liveContent: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "waveform")
-                .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(Color.remoteWarmOrange)
-                .accessibilityHidden(true)
-            Text(activityLabel)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-            if let workingChatLabel {
-                Text(workingChatLabel)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(voice.transcript) { line in
-                            Text(line.text)
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(spacing: 10) {
+                    VStack(spacing: 4) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 30, weight: .medium))
+                            .foregroundStyle(Color.remoteWarmOrange)
+                            .accessibilityHidden(true)
+                        Text(activityLabel)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        if let workingChatLabel {
+                            Text(workingChatLabel)
                                 .font(.footnote)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(7)
-                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                                .accessibilityLabel("\(line.speaker == .user ? "You" : "Workspace Voice"), \(line.text)")
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+
+                    LazyVStack(spacing: 8) {
+                        ForEach(voice.transcript) { line in
+                            transcriptBubble(for: line)
                                 .id(line.id)
                         }
                     }
                 }
-                .onChange(of: voice.transcript.last?.id) { _, id in
-                    if let id { scroll.scrollTo(id, anchor: .bottom) }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+            .onChange(of: voice.transcript.last?.id) { _, id in
+                if let id {
+                    if reduceMotion {
+                        scroll.scrollTo(id, anchor: .bottom)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scroll.scrollTo(id, anchor: .bottom)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private func transcriptBubble(for line: RemoteWorkspaceVoiceLine) -> some View {
+        let isUser = line.speaker == .user
+        let speakerLabel = isUser ? "You" : "Workspace Voice"
+
+        return HStack(spacing: 0) {
+            if isUser {
+                Spacer(minLength: 36)
+            }
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
+                Text(speakerLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isUser ? Color.remoteWarmOrange : .secondary)
+                    .accessibilityHidden(true)
+                Text(line.text)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isUser ? Color.remoteUserBubble : Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay {
+                if !isUser {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                }
+            }
+            if !isUser {
+                Spacer(minLength: 36)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(speakerLabel): \(line.text)")
     }
 
     private func endButton(_ title: String) -> some View {

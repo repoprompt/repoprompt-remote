@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import RepoPromptRemoteProtocol
 import XCTest
@@ -304,6 +305,142 @@ final class RemoteTranscriptPresentationTests: XCTestCase {
         XCTAssertEqual(RemoteMarkdownDocumentParser.parse("```\nunfinished"), [
             .codeBlock(language: nil, code: "unfinished")
         ])
+    }
+
+    func testMarkdownParserTreatsSingleLineInlineTripleBackticksAsParagraphNotUnclosedFence() {
+        let markdown = """
+        ```foo```
+
+        Following paragraph stays normal.
+        """
+
+        XCTAssertEqual(RemoteMarkdownDocumentParser.parse(markdown), [
+            .paragraph("```foo```"),
+            .paragraph("Following paragraph stays normal.")
+        ])
+
+        let inlineWithTrailingText = """
+        ```inline code``` followed by text
+        More text in the same paragraph.
+        """
+        XCTAssertEqual(RemoteMarkdownDocumentParser.parse(inlineWithTrailingText), [
+            .paragraph("```inline code``` followed by text More text in the same paragraph.")
+        ])
+    }
+
+    func testMarkdownParserParsesFourSpaceNestedListItemsAsListNotCodeBlock() {
+        let contiguous = """
+        - Parent
+            - Nested bullet
+            1. Nested ordered
+        """
+        XCTAssertEqual(RemoteMarkdownDocumentParser.parse(contiguous), [
+            .list([
+                RemoteMarkdownListItem(marker: .bullet, depth: 0, text: "Parent"),
+                RemoteMarkdownListItem(marker: .bullet, depth: 2, text: "Nested bullet"),
+                RemoteMarkdownListItem(marker: .ordered(1), depth: 2, text: "Nested ordered")
+            ])
+        ])
+
+        let looseNested = """
+        1. First
+
+            - Nested after blank line
+            2. Ordered nested after blank line
+        """
+        XCTAssertEqual(RemoteMarkdownDocumentParser.parse(looseNested), [
+            .list([
+                RemoteMarkdownListItem(marker: .ordered(1), depth: 0, text: "First"),
+                RemoteMarkdownListItem(marker: .bullet, depth: 2, text: "Nested after blank line"),
+                RemoteMarkdownListItem(marker: .ordered(2), depth: 2, text: "Ordered nested after blank line")
+            ])
+        ])
+
+        let afterContinuation = """
+        - Parent item
+          Continuation line
+            - Nested after continuation
+        """
+        XCTAssertEqual(RemoteMarkdownDocumentParser.parse(afterContinuation), [
+            .list([
+                RemoteMarkdownListItem(marker: .bullet, depth: 0, text: "Parent item")
+            ]),
+            .paragraph("Continuation line"),
+            .list([
+                RemoteMarkdownListItem(marker: .bullet, depth: 2, text: "Nested after continuation")
+            ])
+        ])
+    }
+
+    func testTranscriptPhotoSizingSafelyHandlesZeroAndInvalidDimensions() {
+        let bounds = CGSize(width: 240, height: 220)
+
+        for invalid in [
+            CGSize.zero,
+            CGSize(width: 0, height: 100),
+            CGSize(width: 100, height: 0),
+            CGSize(width: -50, height: 100),
+            CGSize(width: CGFloat.nan, height: 100),
+            CGSize(width: 100, height: CGFloat.infinity)
+        ] {
+            let fitted = RemoteTranscriptPhotoLayout.fittedSize(for: invalid, maxBounds: bounds)
+            XCTAssertTrue(fitted.width.isFinite && fitted.width > 0, "Expected valid width for \(invalid), got \(fitted)")
+            XCTAssertTrue(fitted.height.isFinite && fitted.height > 0, "Expected valid height for \(invalid), got \(fitted)")
+            XCTAssertLessThanOrEqual(fitted.width, bounds.width)
+            XCTAssertLessThanOrEqual(fitted.height, bounds.height)
+        }
+
+        let landscape = RemoteTranscriptPhotoLayout.fittedSize(for: CGSize(width: 800, height: 400), maxBounds: bounds)
+        XCTAssertEqual(landscape.width, 240, accuracy: 0.01)
+        XCTAssertEqual(landscape.height, 120, accuracy: 0.01)
+
+        let portrait = RemoteTranscriptPhotoLayout.fittedSize(for: CGSize(width: 400, height: 800), maxBounds: bounds)
+        XCTAssertEqual(portrait.width, 110, accuracy: 0.01)
+        XCTAssertEqual(portrait.height, 220, accuracy: 0.01)
+    }
+
+    func testAttachmentNamingGeneratesUniquePhotoFilenames() {
+        let uuidURL = URL(fileURLWithPath: "/tmp/\(UUID().uuidString).jpeg")
+        let initialGeneric = RemoteAttachmentNaming.initialPhotoName(for: uuidURL)
+        XCTAssertEqual(initialGeneric, "Photo.jpeg")
+
+        var existing: Set<String> = []
+        let first = RemoteAttachmentNaming.uniquePhotoFileName(for: initialGeneric, existingNames: existing)
+        XCTAssertEqual(first, "Photo-1.jpeg")
+        existing.insert(first)
+
+        let second = RemoteAttachmentNaming.uniquePhotoFileName(for: initialGeneric, existingNames: existing)
+        XCTAssertEqual(second, "Photo-2.jpeg")
+        existing.insert(second)
+
+        let originalURL = URL(fileURLWithPath: "/tmp/IMG_4210.heic")
+        let initialOriginal = RemoteAttachmentNaming.initialPhotoName(for: originalURL)
+        XCTAssertEqual(initialOriginal, "IMG_4210.heic")
+
+        let preserved = RemoteAttachmentNaming.uniquePhotoFileName(for: initialOriginal, existingNames: existing)
+        XCTAssertEqual(preserved, "IMG_4210.heic")
+        existing.insert(preserved)
+
+        let disambiguated = RemoteAttachmentNaming.uniquePhotoFileName(for: initialOriginal, existingNames: existing)
+        XCTAssertEqual(disambiguated, "IMG_4210-2.heic")
+    }
+
+    func testAttachmentDeduplicatorDetectsIdenticalFilesAndPhotos() {
+        let first = RemoteDraftAttachment(name: "notes.txt", bytes: Data("hello".utf8), thumbnail: nil)
+        let exactCopy = RemoteDraftAttachment(name: "notes.txt", bytes: Data("hello".utf8), thumbnail: nil)
+        let differentContentSameName = RemoteDraftAttachment(name: "notes.txt", bytes: Data("world".utf8), thumbnail: nil)
+        let sameContentDifferentName = RemoteDraftAttachment(name: "Photo-2.jpeg", bytes: Data("hello".utf8), thumbnail: nil)
+
+        XCTAssertTrue(RemoteAttachmentDeduplicator.isDuplicate(exactCopy, in: [first], requireMatchingName: true))
+        XCTAssertFalse(RemoteAttachmentDeduplicator.isDuplicate(differentContentSameName, in: [first], requireMatchingName: true))
+        XCTAssertFalse(RemoteAttachmentDeduplicator.isDuplicate(sameContentDifferentName, in: [first], requireMatchingName: true))
+        XCTAssertTrue(RemoteAttachmentDeduplicator.isDuplicate(sameContentDifferentName, in: [first], requireMatchingName: false))
+
+        let uniqueFiles = RemoteAttachmentDeduplicator.deduplicating(
+            [first, exactCopy, differentContentSameName],
+            requireMatchingName: true
+        )
+        XCTAssertEqual(uniqueFiles.map(\.id), [first.id, differentContentSameName.id])
     }
 
     func testToolStateDistinguishesPendingRunningCompletedAndUnknown() {

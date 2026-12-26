@@ -22,7 +22,9 @@ enum RemoteSnapshotCompression {
 
     static func decode(_ source: Data, expectedBytes: Int) throws -> Data {
         guard (1 ... RemoteWireProtocol.maximumSnapshotJSONBytes).contains(expectedBytes),
-              !source.isEmpty, source.count < expectedBytes
+              !source.isEmpty,
+              source.count <= RemoteWireProtocol.maximumServerResponseFrameBytes,
+              source.count < expectedBytes
         else { throw RemoteWireContractError.malformedPayload }
 
         // One spare byte distinguishes an exact decode from filling a truncated destination buffer.

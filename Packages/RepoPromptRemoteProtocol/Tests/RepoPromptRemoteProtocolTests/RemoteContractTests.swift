@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import RepoPromptRemoteProtocol
 
@@ -270,7 +271,111 @@ final class RemoteContractTests: XCTestCase {
             runCompleted
         ])
 
-        XCTAssertEqual(result, [runStarted, latestRevision, interaction, runCompleted])
+        XCTAssertEqual(result, [runStarted, interaction, latestRevision, runCompleted])
+    }
+
+    func testEventCoalescerPreservesCausalAndMonotonicSequenceOrder() {
+        let sessionID = UUID()
+        let firstUpdate = RemoteEvent(
+            desktopInstanceID: "desktop-1",
+            sequence: 1,
+            type: .sessionUpdated,
+            sessionID: sessionID,
+            payload: .text("working")
+        )
+        let runCompleted = RemoteEvent(
+            desktopInstanceID: "desktop-1",
+            sequence: 2,
+            type: .runCompleted,
+            sessionID: sessionID,
+            payload: .text("done")
+        )
+        let secondUpdate = RemoteEvent(
+            desktopInstanceID: "desktop-1",
+            sequence: 3,
+            type: .sessionUpdated,
+            sessionID: sessionID,
+            payload: .text("working2")
+        )
+
+        let result = RemoteEventCoalescer.coalesce([firstUpdate, runCompleted, secondUpdate])
+
+        XCTAssertEqual(result, [runCompleted, secondUpdate])
+        XCTAssertEqual(result.map(\.sequence), [2, 3])
+    }
+
+    func testEventCoalescerMaintainsMonotonicSequencesAcrossInterleavedDomains() {
+        let sessionA = UUID()
+        let sessionB = UUID()
+        let events: [RemoteEvent] = [
+            RemoteEvent(desktopInstanceID: "d", sequence: 1, type: .workspaceOpening, workspaceID: "ws-1"),
+            RemoteEvent(desktopInstanceID: "d", sequence: 2, type: .catalogChanged),
+            RemoteEvent(desktopInstanceID: "d", sequence: 3, type: .runProgressed, sessionID: sessionA, payload: .text("p1")),
+            RemoteEvent(desktopInstanceID: "d", sequence: 4, type: .interactionCreated, sessionID: sessionA),
+            RemoteEvent(desktopInstanceID: "d", sequence: 5, type: .workspaceReady, workspaceID: "ws-1"),
+            RemoteEvent(desktopInstanceID: "d", sequence: 6, type: .sessionUpdated, sessionID: sessionB, payload: .text("b1")),
+            RemoteEvent(desktopInstanceID: "d", sequence: 7, type: .runCompleted, sessionID: sessionA),
+            RemoteEvent(desktopInstanceID: "d", sequence: 8, type: .sessionUpdated, sessionID: sessionA, payload: .text("a2")),
+            RemoteEvent(desktopInstanceID: "d", sequence: 9, type: .catalogChanged),
+            RemoteEvent(desktopInstanceID: "d", sequence: 10, type: .sessionUpdated, sessionID: sessionB, payload: .text("b2"))
+        ]
+
+        let result = RemoteEventCoalescer.coalesce(events)
+        let sequences = result.map(\.sequence)
+
+        XCTAssertEqual(sequences, [4, 5, 7, 8, 9, 10])
+        XCTAssertEqual(sequences, sequences.sorted())
+    }
+
+    func testReplayBufferRemoveAllKeepsLatestCursorSyncedWithNextSequence() async {
+        let buffer = RemoteEventReplayBuffer(capacity: 8)
+        let desktopID = "desktop-1"
+
+        _ = await buffer.append(RemoteEvent(desktopInstanceID: desktopID, type: .sessionCreated))
+        _ = await buffer.append(RemoteEvent(desktopInstanceID: desktopID, type: .runStarted))
+        _ = await buffer.append(RemoteEvent(desktopInstanceID: desktopID, type: .runCompleted))
+        let cursorBeforeRemoveAll = await buffer.latestCursor()
+        XCTAssertEqual(cursorBeforeRemoveAll, 3)
+
+        await buffer.removeAll()
+
+        let cursorAfterRemoveAll = await buffer.latestCursor()
+        XCTAssertEqual(cursorAfterRemoveAll, 3)
+
+        // A client already at the latest cursor is caught up, while any older cursor needs a snapshot.
+        let caughtUp = await buffer.replay(after: 3, desktopInstanceID: desktopID)
+        XCTAssertEqual(caughtUp, .events([]))
+        let stale = await buffer.replay(after: 2, desktopInstanceID: desktopID)
+        XCTAssertEqual(stale, .snapshotRequired)
+        let zeroStale = await buffer.replay(after: 0, desktopInstanceID: desktopID)
+        XCTAssertEqual(zeroStale, .snapshotRequired)
+
+        // The next appended event continues monotonically right after latestCursor().
+        let fourth = await buffer.append(RemoteEvent(desktopInstanceID: desktopID, type: .sessionUpdated))
+        XCTAssertEqual(fourth.sequence, 4)
+        let cursorAfterFourth = await buffer.latestCursor()
+        XCTAssertEqual(cursorAfterFourth, 4)
+        let replayFromThree = await buffer.replay(after: 3, desktopInstanceID: desktopID)
+        XCTAssertEqual(replayFromThree, .events([fourth]))
+        let replayFromTwo = await buffer.replay(after: 2, desktopInstanceID: desktopID)
+        XCTAssertEqual(replayFromTwo, .snapshotRequired)
+    }
+
+    func testReplayBufferNilCursorFiltersByDesktopInstanceID() async {
+        let buffer = RemoteEventReplayBuffer(capacity: 8)
+        let desktop1Event = await buffer.append(RemoteEvent(desktopInstanceID: "desktop-1", type: .sessionCreated))
+        _ = await buffer.append(RemoteEvent(desktopInstanceID: "desktop-2", type: .sessionCreated))
+        let desktop1Second = await buffer.append(RemoteEvent(desktopInstanceID: "desktop-1", type: .runStarted))
+
+        let replay = await buffer.replay(after: nil, desktopInstanceID: "desktop-1")
+        XCTAssertEqual(replay, .events([desktop1Event, desktop1Second]))
+
+        let subscriptionResult = await buffer.subscribe(after: nil, desktopInstanceID: "desktop-1")
+        guard case let .subscription(subscription) = subscriptionResult else {
+            return XCTFail("Expected subscription")
+        }
+        XCTAssertEqual(subscription.initialEvents, [desktop1Event, desktop1Second])
+        await buffer.finishSubscriptions()
     }
 
     func testEventCoalescerScalesAcrossLargeFleetProjectionBatch() {
@@ -761,6 +866,7 @@ final class RemoteContractTests: XCTestCase {
             desktopInstanceID: "desktop-1",
             deviceID: "device-1"
         )
+        XCTAssertEqual(envelope.version, 2)
         let encoded = String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)
         XCTAssertFalse(encoded.contains(payload.title))
         XCTAssertFalse(encoded.contains(payload.body))
@@ -784,26 +890,234 @@ final class RemoteContractTests: XCTestCase {
                 expectedDeviceID: "other-device"
             )
         )
-        let unsupportedVersion = RemoteNotificationEnvelope(
+        for badVersion in [0, 3] {
+            let unsupportedVersion = RemoteNotificationEnvelope(
+                version: badVersion,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            )
+            XCTAssertThrowsError(
+                try RemoteNotificationCrypto.open(
+                    unsupportedVersion,
+                    credential: "device-credential",
+                    expectedDesktopInstanceID: "desktop-1",
+                    expectedDeviceID: "device-1"
+                )
+            ) { error in
+                XCTAssertEqual(error as? RemoteNotificationCryptoError, .unsupportedVersion)
+            }
+        }
+    }
+
+    func testNotificationCryptoBindsEnvelopeMetadataWithAADAndRejectsTampering() throws {
+        let sessionID = UUID()
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let payload = RemoteNotificationPayload(
+            category: .approvalRequired,
+            desktopInstanceID: "desktop-1",
+            sessionID: sessionID,
+            createdAt: createdAt,
+            title: "Approval needed",
+            body: "Review pending command."
+        )
+        let envelope = try RemoteNotificationCrypto.seal(
+            payload,
+            credential: "device-credential",
+            desktopInstanceID: "desktop-1",
+            deviceID: "device-1"
+        )
+        XCTAssertEqual(envelope.version, 2)
+
+        // Unmodified envelope opens after JSON round-trip.
+        let roundTripped = try JSONDecoder().decode(
+            RemoteNotificationEnvelope.self,
+            from: JSONEncoder().encode(envelope)
+        )
+        XCTAssertEqual(
+            try RemoteNotificationCrypto.open(roundTripped, credential: "device-credential"),
+            payload
+        )
+
+        // Tampering any AAD-bound metadata field (including downgrading version to 1) must fail decryption.
+        let tamperedEnvelopes: [RemoteNotificationEnvelope] = [
+            // Tampered version (downgrade 2 -> 1)
+            RemoteNotificationEnvelope(
+                version: 1,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            ),
+            // Tampered envelopeID
+            RemoteNotificationEnvelope(
+                version: envelope.version,
+                envelopeID: UUID(),
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            ),
+            // Tampered deviceID
+            RemoteNotificationEnvelope(
+                version: envelope.version,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: "device-tampered",
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            ),
+            // Tampered desktopInstanceID
+            RemoteNotificationEnvelope(
+                version: envelope.version,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: "desktop-tampered",
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            ),
+            // Tampered createdAt
+            RemoteNotificationEnvelope(
+                version: envelope.version,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: createdAt.addingTimeInterval(60),
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            ),
+            // Tampered category
+            RemoteNotificationEnvelope(
+                version: envelope.version,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: .completed,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            ),
+            // Tampered sessionID
+            RemoteNotificationEnvelope(
+                version: envelope.version,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: UUID(),
+                createdAt: envelope.createdAt,
+                nonce: envelope.nonce,
+                ciphertext: envelope.ciphertext,
+                authenticationTag: envelope.authenticationTag
+            )
+        ]
+
+        for tampered in tamperedEnvelopes {
+            XCTAssertThrowsError(
+                try RemoteNotificationCrypto.open(tampered, credential: "device-credential")
+            ) { error in
+                XCTAssertEqual(error as? RemoteNotificationCryptoError, .invalidPayload)
+            }
+        }
+    }
+
+    func testNotificationCryptoOpensLegacyV1EnvelopeWithoutAAD() throws {
+        let credential = "device-credential"
+        let sessionID = UUID()
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let payload = RemoteNotificationPayload(
+            category: .agentNeedsInput,
+            desktopInstanceID: "desktop-legacy",
+            sessionID: sessionID,
+            createdAt: createdAt,
+            title: "Legacy Mac alert",
+            body: "Sent by a paired Mac running v1."
+        )
+
+        let key = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(credential.utf8)),
+            salt: Data("RepoPromptRemoteNotification-v1".utf8),
+            info: Data("paired-device-notification".utf8),
+            outputByteCount: 32
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let plaintext = try encoder.encode(payload)
+        let sealed = try AES.GCM.seal(plaintext, using: key)
+        let combined = try XCTUnwrap(sealed.combined)
+        let nonceLength = sealed.nonce.withUnsafeBytes { $0.count }
+        let nonce = combined.prefix(nonceLength)
+        let ciphertext = combined.dropFirst(nonceLength).dropLast(sealed.tag.count)
+
+        let legacyEnvelope = RemoteNotificationEnvelope(
+            version: 1,
+            envelopeID: UUID(),
+            desktopInstanceID: "desktop-legacy",
+            deviceID: "device-1",
+            category: payload.category,
+            sessionID: payload.sessionID,
+            createdAt: payload.createdAt,
+            nonce: nonce.base64EncodedString(),
+            ciphertext: Data(ciphertext).base64EncodedString(),
+            authenticationTag: sealed.tag.base64EncodedString()
+        )
+
+        XCTAssertEqual(
+            try RemoteNotificationCrypto.open(
+                legacyEnvelope,
+                credential: credential,
+                expectedDesktopInstanceID: "desktop-legacy",
+                expectedDeviceID: "device-1"
+            ),
+            payload
+        )
+
+        // Claiming a legacy v1 ciphertext is v2 must fail AAD verification.
+        let spoofedV2 = RemoteNotificationEnvelope(
             version: 2,
-            envelopeID: envelope.envelopeID,
-            desktopInstanceID: envelope.desktopInstanceID,
-            deviceID: envelope.deviceID,
-            category: envelope.category,
-            sessionID: envelope.sessionID,
-            createdAt: envelope.createdAt,
-            nonce: envelope.nonce,
-            ciphertext: envelope.ciphertext,
-            authenticationTag: envelope.authenticationTag
+            envelopeID: legacyEnvelope.envelopeID,
+            desktopInstanceID: legacyEnvelope.desktopInstanceID,
+            deviceID: legacyEnvelope.deviceID,
+            category: legacyEnvelope.category,
+            sessionID: legacyEnvelope.sessionID,
+            createdAt: legacyEnvelope.createdAt,
+            nonce: legacyEnvelope.nonce,
+            ciphertext: legacyEnvelope.ciphertext,
+            authenticationTag: legacyEnvelope.authenticationTag
         )
         XCTAssertThrowsError(
-            try RemoteNotificationCrypto.open(
-                unsupportedVersion,
-                credential: "device-credential",
-                expectedDesktopInstanceID: "desktop-1",
-                expectedDeviceID: "device-1"
-            )
-        )
+            try RemoteNotificationCrypto.open(spoofedV2, credential: credential)
+        ) { error in
+            XCTAssertEqual(error as? RemoteNotificationCryptoError, .invalidPayload)
+        }
     }
 
     func testDiagnosticsAndNotificationRegistrationRoundTrip() throws {

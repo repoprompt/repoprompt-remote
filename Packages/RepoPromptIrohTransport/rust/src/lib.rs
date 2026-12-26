@@ -34,6 +34,10 @@ const MIN_FRAME_TRANSFER_SECS: u64 = 90;
 const MAX_FRAME_TRANSFER_SECS: u64 = 300;
 const TRANSFER_BUDGET_BYTES_PER_SECOND: usize = 16 * 1024;
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_PENDING_HANDSHAKES: usize = MAX_ACCEPTED_CONNECTIONS * 2;
+const STREAM_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+const FRAME_READ_CHUNK_BYTES: usize = 16 * 1024;
 
 static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -81,8 +85,22 @@ pub struct IncomingRequest {
     generation: u64,
     path_summary: String,
     payload: Vec<u8>,
-    send: tokio::sync::Mutex<Option<iroh::endpoint::SendStream>>,
-    permit: tokio::sync::Mutex<Option<OwnedSemaphorePermit>>,
+    response_state: Mutex<Option<(iroh::endpoint::SendStream, OwnedSemaphorePermit)>>,
+}
+
+impl IncomingRequest {
+    fn take_response_state(&self) -> Option<(iroh::endpoint::SendStream, OwnedSemaphorePermit)> {
+        self.response_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+impl Drop for IncomingRequest {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 #[uniffi::export]
@@ -112,11 +130,8 @@ impl IncomingRequest {
         }
         let request = self.clone();
         on_runtime(async move {
-            let mut send = request
-                .send
-                .lock()
-                .await
-                .take()
+            let (mut send, permit) = request
+                .take_response_state()
                 .ok_or_else(|| TransportError::message("request already completed"))?;
             let result = write_frame_with_limit(&mut send, &payload, MAX_RESPONSE_FRAME_BYTES)
                 .await
@@ -126,7 +141,6 @@ impl IncomingRequest {
                     })?;
                     Ok(deadline)
                 });
-            let permit = request.permit.lock().await.take();
             match result {
                 Ok(deadline) => {
                     // A queued response can still be draining over a constrained path.
@@ -144,6 +158,7 @@ impl IncomingRequest {
                 }
                 Err(error) => {
                     let _ = send.reset(3_u32.into());
+                    drop(permit);
                     Err(error)
                 }
             }
@@ -152,13 +167,9 @@ impl IncomingRequest {
     }
 
     pub fn close(&self) {
-        if let Ok(mut stream) = self.send.try_lock()
-            && let Some(mut stream) = stream.take()
-        {
-            let _ = stream.reset(3_u32.into());
-        }
-        if let Ok(mut permit) = self.permit.try_lock() {
-            permit.take();
+        if let Some((mut send, permit)) = self.take_response_state() {
+            let _ = send.reset(3_u32.into());
+            drop(permit);
         }
     }
 }
@@ -225,6 +236,7 @@ pub struct TransportEndpoint {
     incoming: tokio::sync::Mutex<mpsc::Receiver<IncomingConnection>>,
     requests: tokio::sync::Mutex<mpsc::Receiver<Arc<IncomingRequest>>>,
     accept_task: Mutex<Option<JoinHandle<()>>>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
     stopped: AtomicBool,
 }
 
@@ -278,6 +290,7 @@ async fn start_endpoint_internal(
             mpsc::channel(MAX_ACCEPTED_CONNECTIONS * MAX_CONCURRENT_STREAMS);
         let accept_endpoint = endpoint.clone();
         let connection_limit = Arc::new(Semaphore::new(MAX_ACCEPTED_CONNECTIONS));
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
         let accept_task = tokio::spawn(async move {
             run_accept_loop(
                 accept_endpoint,
@@ -286,6 +299,7 @@ async fn start_endpoint_internal(
                 request_tx,
                 connection_limit,
                 echo_mode,
+                shutdown_rx,
             )
             .await;
         });
@@ -298,6 +312,7 @@ async fn start_endpoint_internal(
             incoming: tokio::sync::Mutex::new(incoming_rx),
             requests: tokio::sync::Mutex::new(request_rx),
             accept_task: Mutex::new(Some(accept_task)),
+            shutdown_tx,
             stopped: AtomicBool::new(false),
         }))
     })
@@ -311,36 +326,88 @@ async fn run_accept_loop(
     request_tx: mpsc::Sender<Arc<IncomingRequest>>,
     connection_limit: Arc<Semaphore>,
     echo_mode: bool,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) {
-    while let Some(incoming) = endpoint.accept().await {
-        let Ok(connection) = incoming.await else {
-            continue;
-        };
-        connection.set_max_concurrent_bi_streams((MAX_CONCURRENT_STREAMS as u32).into());
-        let Ok(connection_permit) = connection_limit.clone().try_acquire_owned() else {
-            connection.close(2_u32.into(), b"too many accepted connections");
-            continue;
-        };
-        let info = IncomingConnection {
-            peer_endpoint_id: connection.remote_id().to_string(),
-            generation,
-            path_summary: selected_path(&connection).into(),
-        };
-        if echo_mode && incoming_tx.send(info).await.is_err() {
-            connection.close(0_u32.into(), b"endpoint stopped");
+    let mut handshakes = tokio::task::JoinSet::new();
+    let handshake_limit = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
+    loop {
+        while handshakes.try_join_next().is_some() {}
+
+        if *shutdown_rx.borrow() {
             break;
         }
-        if echo_mode {
-            tokio::spawn(run_echo_connection(connection, connection_permit));
-        } else {
-            tokio::spawn(run_application_connection(
-                connection,
-                connection_permit,
+
+        let incoming = tokio::select! {
+            biased;
+            _ = shutdown_rx.wait_for(|&stopped| stopped) => break,
+            incoming = endpoint.accept() => match incoming {
+                Some(incoming) => incoming,
+                None => break,
+            },
+            Some(_) = handshakes.join_next(), if !handshakes.is_empty() => continue,
+        };
+
+        let Ok(handshake_permit) = handshake_limit.clone().try_acquire_owned() else {
+            drop(incoming);
+            continue;
+        };
+
+        let incoming_tx = incoming_tx.clone();
+        let request_tx = request_tx.clone();
+        let connection_limit = connection_limit.clone();
+        let mut task_shutdown_rx = shutdown_rx.clone();
+        handshakes.spawn(async move {
+            let _handshake_permit = handshake_permit;
+            let connection = tokio::select! {
+                biased;
+                _ = task_shutdown_rx.wait_for(|&stopped| stopped) => return,
+                result = tokio::time::timeout(HANDSHAKE_TIMEOUT, async move { incoming.await }) => {
+                    match result {
+                        Ok(Ok(connection)) => connection,
+                        _ => return,
+                    }
+                }
+            };
+            if *task_shutdown_rx.borrow() {
+                connection.close(0_u32.into(), b"endpoint stopped");
+                return;
+            }
+            connection.set_max_concurrent_bi_streams((MAX_CONCURRENT_STREAMS as u32).into());
+            let Ok(connection_permit) = connection_limit.try_acquire_owned() else {
+                connection.close(2_u32.into(), b"too many accepted connections");
+                return;
+            };
+            let info = IncomingConnection {
+                peer_endpoint_id: connection.remote_id().to_string(),
                 generation,
-                request_tx.clone(),
-            ));
-        }
+                path_summary: selected_path(&connection).into(),
+            };
+            if echo_mode {
+                let sent = tokio::select! {
+                    biased;
+                    _ = task_shutdown_rx.wait_for(|&stopped| stopped) => false,
+                    result = incoming_tx.send(info) => result.is_ok(),
+                };
+                if !sent {
+                    connection.close(0_u32.into(), b"endpoint stopped");
+                    return;
+                }
+                tokio::spawn(run_echo_connection(connection, connection_permit));
+            } else {
+                if request_tx.is_closed() {
+                    connection.close(0_u32.into(), b"endpoint stopped");
+                    return;
+                }
+                tokio::spawn(run_application_connection(
+                    connection,
+                    connection_permit,
+                    generation,
+                    request_tx,
+                ));
+            }
+        });
     }
+    handshakes.shutdown().await;
 }
 
 async fn run_echo_connection(
@@ -354,10 +421,20 @@ async fn run_echo_connection(
             connection.close(3_u32.into(), b"connection idle or closed");
             break;
         };
-        let Ok(permit) = stream_limit.clone().try_acquire_owned() else {
-            let _ = send.reset(2_u32.into());
-            let _ = recv.stop(2_u32.into());
-            continue;
+        let permit = tokio::select! {
+            biased;
+            _ = connection.closed() => break,
+            permit = tokio::time::timeout(
+                STREAM_ACQUIRE_TIMEOUT,
+                stream_limit.clone().acquire_owned(),
+            ) => match permit {
+                Ok(Ok(permit)) => permit,
+                _ => {
+                    let _ = send.reset(2_u32.into());
+                    let _ = recv.stop(2_u32.into());
+                    continue;
+                }
+            }
         };
         tokio::spawn(async move {
             let _permit = permit;
@@ -386,10 +463,20 @@ async fn run_application_connection(
                 break;
             }
         };
-        let Ok(permit) = stream_limit.clone().try_acquire_owned() else {
-            let _ = send.reset(2_u32.into());
-            let _ = recv.stop(2_u32.into());
-            continue;
+        let permit = tokio::select! {
+            biased;
+            _ = connection.closed() => break,
+            permit = tokio::time::timeout(
+                STREAM_ACQUIRE_TIMEOUT,
+                stream_limit.clone().acquire_owned(),
+            ) => match permit {
+                Ok(Ok(permit)) => permit,
+                _ => {
+                    let _ = send.reset(2_u32.into());
+                    let _ = recv.stop(2_u32.into());
+                    continue;
+                }
+            }
         };
         let stream_connection = connection.clone();
         let stream_requests = request_tx.clone();
@@ -406,8 +493,7 @@ async fn run_application_connection(
                 generation,
                 path_summary: selected_path(&stream_connection).into(),
                 payload,
-                send: tokio::sync::Mutex::new(Some(send)),
-                permit: tokio::sync::Mutex::new(Some(permit)),
+                response_state: Mutex::new(Some((send, permit))),
             });
             if stream_requests.send(request).await.is_err() {
                 stream_connection.close(0_u32.into(), b"endpoint stopped");
@@ -554,6 +640,7 @@ impl TransportEndpoint {
         if self.stopped.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
+        let _ = self.shutdown_tx.send(true);
         let task = self
             .accept_task
             .lock()
@@ -562,7 +649,6 @@ impl TransportEndpoint {
         let endpoint = self.endpoint.clone();
         on_runtime(async move {
             if let Some(task) = task {
-                task.abort();
                 let _ = task.await;
             }
             endpoint.close().await;
@@ -575,13 +661,21 @@ impl TransportEndpoint {
     }
 }
 
+fn is_local_ipv4(address: std::net::Ipv4Addr) -> bool {
+    address.is_private() || address.is_link_local() || address.is_loopback()
+}
+
 fn is_local_ip(address: std::net::IpAddr) -> bool {
     match address {
-        std::net::IpAddr::V4(address) => {
-            address.is_private() || address.is_link_local() || address.is_loopback()
-        }
+        std::net::IpAddr::V4(address) => is_local_ipv4(address),
         std::net::IpAddr::V6(address) => {
-            address.is_unique_local() || address.is_unicast_link_local() || address.is_loopback()
+            if let Some(ipv4) = address.to_ipv4_mapped() {
+                is_local_ipv4(ipv4)
+            } else {
+                address.is_unique_local()
+                    || address.is_unicast_link_local()
+                    || address.is_loopback()
+            }
         }
     }
 }
@@ -589,6 +683,7 @@ fn is_local_ip(address: std::net::IpAddr) -> bool {
 impl Drop for TransportEndpoint {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        let _ = self.shutdown_tx.send(true);
         if let Ok(task) = self.accept_task.get_mut()
             && let Some(task) = task.take()
         {
@@ -644,6 +739,7 @@ impl TransportConnection {
 
     pub fn close(&self) {
         if !self.closed.swap(true, Ordering::AcqRel) {
+            self.stream_limit.close();
             self.connection.close(0_u32.into(), b"closed by Swift");
         }
     }
@@ -655,6 +751,16 @@ impl TransportConnection {
         payload: Vec<u8>,
         response_timeout: Duration,
     ) -> Result<Vec<u8>, TransportError> {
+        self.send_frame_with_timeouts(payload, response_timeout, STREAM_ACQUIRE_TIMEOUT)
+            .await
+    }
+
+    async fn send_frame_with_timeouts(
+        self: Arc<Self>,
+        payload: Vec<u8>,
+        response_timeout: Duration,
+        stream_acquire_timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
         if payload.len() > MAX_FRAME_BYTES {
             return Err(TransportError::message(format!(
                 "frame length {} exceeds {MAX_FRAME_BYTES}",
@@ -664,16 +770,21 @@ impl TransportConnection {
         if self.closed.load(Ordering::Acquire) {
             return Err(TransportError::message("connection is closed"));
         }
-        let permit = self
-            .stream_limit
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| TransportError::message("eight streams are already active"))?;
-        let connection = self.connection.clone();
+        let this = self.clone();
         on_runtime(async move {
+            let permit = tokio::time::timeout(
+                stream_acquire_timeout,
+                this.stream_limit.clone().acquire_owned(),
+            )
+            .await
+            .map_err(|_| TransportError::message("timed out waiting for an available stream slot"))?
+            .map_err(|_| TransportError::message("connection is closed"))?;
+            if this.closed.load(Ordering::Acquire) {
+                return Err(TransportError::message("connection is closed"));
+            }
             let _permit = permit;
             let (mut send, mut recv) =
-                tokio::time::timeout(STREAM_IDLE_TIMEOUT, connection.open_bi())
+                tokio::time::timeout(STREAM_IDLE_TIMEOUT, this.connection.open_bi())
                     .await
                     .map_err(|_| TransportError::message("frame I/O timed out opening stream"))?
                     .map_err(|error| TransportError::from_display("open stream", error))?;
@@ -747,6 +858,16 @@ async fn read_frame_with_limit(
     maximum: usize,
     start_timeout: Duration,
 ) -> Result<Vec<u8>, TransportError> {
+    read_frame_from_reader(recv, maximum, start_timeout).await
+}
+
+async fn read_frame_from_reader<R: tokio::io::AsyncRead + Unpin>(
+    recv: &mut R,
+    maximum: usize,
+    start_timeout: Duration,
+) -> Result<Vec<u8>, TransportError> {
+    use tokio::io::AsyncReadExt;
+
     let mut prefix = [0_u8; 4];
     tokio::time::timeout(start_timeout, recv.read_exact(&mut prefix))
         .await
@@ -758,17 +879,31 @@ async fn read_frame_with_limit(
             "declared frame length {length} exceeds {maximum}"
         )));
     }
-    let mut payload = vec![0_u8; length];
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let mut payload = Vec::new();
+    let mut chunk = vec![0_u8; length.min(FRAME_READ_CHUNK_BYTES)];
     let deadline = frame_transfer_deadline(length);
-    let mut offset = 0;
-    while offset < length {
+    while payload.len() < length {
+        let remaining = length - payload.len();
+        let to_read = remaining.min(chunk.len());
         let next = deadline.min(tokio::time::Instant::now() + STREAM_IDLE_TIMEOUT);
-        let received = tokio::time::timeout_at(next, recv.read(&mut payload[offset..]))
+        let received = tokio::time::timeout_at(next, recv.read(&mut chunk[..to_read]))
             .await
             .map_err(|_| TransportError::message("frame I/O timed out reading frame body"))?
-            .map_err(|error| TransportError::from_display("read frame body", error))?
-            .ok_or_else(|| TransportError::message("stream ended before complete frame body"))?;
-        offset += received;
+            .map_err(|error| TransportError::from_display("read frame body", error))?;
+        if received == 0 {
+            return Err(TransportError::message(
+                "stream ended before complete frame body",
+            ));
+        }
+        let needed = payload.len() + received;
+        if payload.capacity() < needed {
+            let target_capacity = payload.capacity().saturating_mul(2).max(needed).min(length);
+            payload.reserve_exact(target_capacity - payload.len());
+        }
+        payload.extend_from_slice(&chunk[..received]);
     }
     Ok(payload)
 }
@@ -969,7 +1104,7 @@ mod tests {
                 .send_frame_with_response_timeout(b"request".to_vec(), response_start_budget),
         );
         let request = server.clone().accept_request().await.unwrap();
-        let mut send = request.send.lock().await.take().unwrap();
+        let (mut send, _permit) = request.take_response_state().unwrap();
         send.write_all(&6_u32.to_be_bytes()).await.unwrap();
         send.write_all(b"slow").await.unwrap();
         tokio::time::sleep(response_start_budget + Duration::from_millis(50)).await;
@@ -1031,5 +1166,333 @@ mod tests {
                 .is_err()
         );
         endpoint.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn is_local_ip_handles_ipv4_mapped_ipv6_addresses() {
+        let local_addrs = [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.5",
+            "169.254.1.1",
+            "::1",
+            "fc00::1",
+            "fd12:3456:789a::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:172.16.0.1",
+            "::ffff:192.168.1.5",
+            "::ffff:169.254.1.1",
+        ];
+        for raw in local_addrs {
+            let addr: std::net::IpAddr = raw.parse().unwrap();
+            assert!(
+                is_local_ip(addr),
+                "expected {raw} to be classified as local"
+            );
+        }
+
+        let public_addrs = [
+            "8.8.8.8",
+            "1.1.1.1",
+            "93.184.216.34",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+            "::ffff:1.1.1.1",
+            "::ffff:93.184.216.34",
+        ];
+        for raw in public_addrs {
+            let addr: std::net::IpAddr = raw.parse().unwrap();
+            assert!(
+                !is_local_ip(addr),
+                "expected {raw} to be classified as non-local"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn incremental_frame_reader_handles_valid_truncated_and_oversized_frames() {
+        use tokio::io::AsyncWriteExt;
+
+        // 1. Empty frame.
+        let mut empty_slice: &[u8] = &0_u32.to_be_bytes();
+        let empty = read_frame_from_reader(&mut empty_slice, MAX_FRAME_BYTES, STREAM_IDLE_TIMEOUT)
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+
+        // 2. Valid small frame delivered in tiny chunks.
+        let small_payload = b"incremental-small-frame".to_vec();
+        let (mut writer, mut reader) = tokio::io::duplex(64);
+        let writer_task = tokio::spawn({
+            let small_payload = small_payload.clone();
+            async move {
+                writer
+                    .write_all(&(small_payload.len() as u32).to_be_bytes())
+                    .await
+                    .unwrap();
+                for chunk in small_payload.chunks(3) {
+                    writer.write_all(chunk).await.unwrap();
+                }
+                writer.shutdown().await.unwrap();
+            }
+        });
+        let read_small = read_frame_from_reader(&mut reader, MAX_FRAME_BYTES, STREAM_IDLE_TIMEOUT)
+            .await
+            .unwrap();
+        writer_task.await.unwrap();
+        assert_eq!(read_small, small_payload);
+
+        // 3. Valid large frame spanning multiple read chunks.
+        let large_len = FRAME_READ_CHUNK_BYTES * 12 + 333;
+        let large_payload: Vec<u8> = (0..large_len).map(|i| (i % 251) as u8).collect();
+        let (mut writer, mut reader) = tokio::io::duplex(8 * 1024);
+        let writer_task = tokio::spawn({
+            let large_payload = large_payload.clone();
+            async move {
+                writer
+                    .write_all(&(large_payload.len() as u32).to_be_bytes())
+                    .await
+                    .unwrap();
+                writer.write_all(&large_payload).await.unwrap();
+                writer.shutdown().await.unwrap();
+            }
+        });
+        let read_large =
+            read_frame_from_reader(&mut reader, MAX_RESPONSE_FRAME_BYTES, STREAM_IDLE_TIMEOUT)
+                .await
+                .unwrap();
+        writer_task.await.unwrap();
+        assert_eq!(read_large, large_payload);
+        assert_eq!(read_large.capacity(), large_len);
+
+        // 4. Truncated EOF claiming 8 MiB with 0 body bytes fails cleanly without OOM.
+        let claimed_8mib = (MAX_RESPONSE_FRAME_BYTES as u32).to_be_bytes();
+        let mut truncated_8mib: &[u8] = &claimed_8mib;
+        let err = read_frame_from_reader(
+            &mut truncated_8mib,
+            MAX_RESPONSE_FRAME_BYTES,
+            STREAM_IDLE_TIMEOUT,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("stream ended before complete frame body")
+        );
+
+        // 5. Truncated EOF claiming 4 GiB with a 16-byte partial body must not pre-allocate 4 GiB.
+        let mut huge_truncated = Vec::from(u32::MAX.to_be_bytes());
+        huge_truncated.extend_from_slice(&[0xAB; 16]);
+        let mut huge_slice: &[u8] = &huge_truncated;
+        let err = read_frame_from_reader(&mut huge_slice, u32::MAX as usize, STREAM_IDLE_TIMEOUT)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("stream ended before complete frame body")
+        );
+
+        // 6. Oversized frame rejection before reading body.
+        let oversized = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes();
+        let mut oversized_slice: &[u8] = &oversized;
+        let err =
+            read_frame_from_reader(&mut oversized_slice, MAX_FRAME_BYTES, STREAM_IDLE_TIMEOUT)
+                .await
+                .unwrap_err();
+        assert!(err.to_string().contains("exceeds"));
+    }
+
+    #[tokio::test]
+    async fn stream_saturation_backpressure_waits_for_permit_and_times_out_when_saturated() {
+        let server = start_application_endpoint(secret(31), REPOPROMPT_ALPN.to_vec(), false, 70)
+            .await
+            .unwrap();
+        let client = start_application_endpoint(secret(32), REPOPROMPT_ALPN.to_vec(), false, 71)
+            .await
+            .unwrap();
+        let connection = client
+            .clone()
+            .connect(
+                server.snapshot().unwrap().address_json,
+                REPOPROMPT_ALPN.to_vec(),
+            )
+            .await
+            .unwrap();
+
+        // Saturate all MAX_CONCURRENT_STREAMS (8) permits.
+        let mut active_sends = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for index in 0..MAX_CONCURRENT_STREAMS {
+            let conn = connection.clone();
+            active_sends.push(tokio::spawn(async move {
+                conn.send_frame(format!("req-{index}").into_bytes()).await
+            }));
+        }
+        let mut active_requests = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for _ in 0..MAX_CONCURRENT_STREAMS {
+            active_requests.push(server.clone().accept_request().await.unwrap());
+        }
+
+        // 9th concurrent request waits for a permit instead of failing immediately.
+        let ninth_ok = tokio::spawn(connection.clone().send_frame_with_timeouts(
+            b"req-9-ok".to_vec(),
+            RESPONSE_START_TIMEOUT,
+            Duration::from_secs(2),
+        ));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            !ninth_ok.is_finished(),
+            "9th concurrent request should wait for backpressure rather than fail immediately"
+        );
+
+        // Free one permit by responding to the first active request.
+        let first_req = active_requests.remove(0);
+        let first_reply = first_req.payload();
+        first_req.respond(first_reply).await.unwrap();
+
+        // 9th request should now be accepted and succeed.
+        let ninth_req =
+            tokio::time::timeout(Duration::from_secs(2), server.clone().accept_request())
+                .await
+                .expect("9th request should reach server once a permit frees")
+                .unwrap();
+        assert_eq!(ninth_req.payload(), b"req-9-ok".to_vec());
+        ninth_req.respond(b"resp-9-ok".to_vec()).await.unwrap();
+        assert_eq!(ninth_ok.await.unwrap().unwrap(), b"resp-9-ok".to_vec());
+
+        // Re-saturate to 8 active streams and verify a 9th request times out when saturated.
+        let eighth_send = tokio::spawn(connection.clone().send_frame(b"req-refill".to_vec()));
+        let eighth_req = server.clone().accept_request().await.unwrap();
+        active_requests.push(eighth_req);
+        active_sends.push(eighth_send);
+
+        let timeout_err = connection
+            .clone()
+            .send_frame_with_timeouts(
+                b"req-9-timeout".to_vec(),
+                RESPONSE_START_TIMEOUT,
+                Duration::from_millis(150),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            timeout_err
+                .to_string()
+                .contains("timed out waiting for an available stream slot"),
+            "unexpected error: {timeout_err}"
+        );
+
+        // Clean up all active requests and verify every send completed cleanly.
+        for req in active_requests {
+            let reply = req.payload();
+            req.respond(reply).await.unwrap();
+        }
+        for send_task in active_sends {
+            send_task.await.unwrap().unwrap();
+        }
+
+        connection.close();
+        client.shutdown().await.unwrap();
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn incoming_request_releases_permit_on_drop_close_and_shutdown() {
+        let server = start_application_endpoint(secret(41), REPOPROMPT_ALPN.to_vec(), false, 80)
+            .await
+            .unwrap();
+        let client = start_application_endpoint(secret(42), REPOPROMPT_ALPN.to_vec(), false, 81)
+            .await
+            .unwrap();
+        let connection = client
+            .clone()
+            .connect(
+                server.snapshot().unwrap().address_json,
+                REPOPROMPT_ALPN.to_vec(),
+            )
+            .await
+            .unwrap();
+
+        // Saturate all 8 concurrent streams on the server.
+        let mut send_tasks = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for index in 0..MAX_CONCURRENT_STREAMS {
+            let conn = connection.clone();
+            send_tasks.push(tokio::spawn(async move {
+                conn.send_frame(format!("drop-{index}").into_bytes()).await
+            }));
+        }
+        let mut requests = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for _ in 0..MAX_CONCURRENT_STREAMS {
+            requests.push(server.clone().accept_request().await.unwrap());
+        }
+
+        // Explicitly close the first request and confirm duplicate respond fails.
+        let closed_request = requests.remove(0);
+        closed_request.close();
+        let already_completed = closed_request
+            .respond(b"too-late".to_vec())
+            .await
+            .unwrap_err();
+        assert!(
+            already_completed
+                .to_string()
+                .contains("request already completed")
+        );
+
+        // Drop the remaining 7 requests without calling respond() or close().
+        drop(requests);
+
+        // Every client send_frame must observe stream reset promptly rather than waiting 30s.
+        for task in send_tasks {
+            let outcome = tokio::time::timeout(Duration::from_secs(2), task)
+                .await
+                .expect("dropping IncomingRequest must reset the stream promptly")
+                .unwrap();
+            assert!(outcome.is_err());
+        }
+
+        // All 8 permits must be available again: 8 fresh concurrent RPCs must succeed.
+        let mut fresh_sends = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for index in 0..MAX_CONCURRENT_STREAMS {
+            let conn = connection.clone();
+            fresh_sends.push(tokio::spawn(async move {
+                conn.send_frame(format!("fresh-{index}").into_bytes()).await
+            }));
+        }
+        let mut fresh_requests = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for _ in 0..MAX_CONCURRENT_STREAMS {
+            fresh_requests.push(
+                tokio::time::timeout(Duration::from_secs(2), server.clone().accept_request())
+                    .await
+                    .expect("all server stream permits should be released after drop/close")
+                    .unwrap(),
+            );
+        }
+        for req in fresh_requests {
+            let reply = req.payload();
+            req.respond(reply).await.unwrap();
+        }
+        for task in fresh_sends {
+            assert!(task.await.unwrap().is_ok());
+        }
+
+        // Hold an open request across endpoint shutdown and confirm shutdown is bounded and clean.
+        let pending_send = tokio::spawn(connection.clone().send_frame(b"during-shutdown".to_vec()));
+        let pending_request = server.clone().accept_request().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), server.shutdown())
+            .await
+            .expect("endpoint shutdown must complete cleanly")
+            .unwrap();
+        drop(pending_request);
+        let pending_result = tokio::time::timeout(Duration::from_secs(2), pending_send)
+            .await
+            .expect("client send must terminate promptly after server shutdown")
+            .unwrap();
+        assert!(pending_result.is_err());
+
+        connection.close();
+        client.shutdown().await.unwrap();
     }
 }

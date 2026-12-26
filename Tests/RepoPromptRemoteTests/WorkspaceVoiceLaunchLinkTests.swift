@@ -9,6 +9,13 @@ final class WorkspaceVoiceLaunchLinkTests: XCTestCase {
         XCTAssertTrue(WorkspaceVoiceLaunchLink.matches(WorkspaceVoiceLaunchLink.url))
     }
 
+    func testMatchesSchemeAndHostCaseInsensitively() throws {
+        for raw in ["RPREMOTE://VOICE", "RpRemote://Voice", "rpremote://VOICE", "RPREMOTE://voice"] {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertTrue(WorkspaceVoiceLaunchLink.matches(url), raw)
+        }
+    }
+
     func testVoiceDoesNotClaimOtherLinksOrWorkspaceOverrides() throws {
         let invalid = [
             "rpremote://pair",

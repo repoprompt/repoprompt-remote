@@ -2,32 +2,22 @@ import RepoPromptRemoteNetworking
 import RepoPromptRemoteProtocol
 import SwiftUI
 
-struct RemoteTabView: View {
-    var body: some View {
-        RemoteMobileShell()
-    }
-}
-
-struct RemoteErrorBanner: View {
-    let message: String
-
-    var body: some View {
-        Label(message, systemImage: "exclamationmark.triangle.fill")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color.remoteFailure)
-            .multilineTextAlignment(.leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-            .shadow(radius: 4, y: 2)
-            .transition(.move(edge: .top).combined(with: .opacity))
-    }
-}
-
-struct PermissionsView: View {
+struct RemoteSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(RemoteSessionStore.self) private var sessionStore
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
+    @Environment(RemotePairingCoordinator.self) private var pairingCoordinator
+    @Environment(RemoteNotificationManager.self) private var notificationManager
     @EnvironmentObject private var model: RemoteAppModel
     @AppStorage(RemoteAppearance.storageKey) private var appearance = RemoteAppearance.system
+    @State private var showingUnpairConfirmation = false
+
+    private var notificationRelayURLBinding: Binding<String> {
+        Binding(
+            get: { notificationManager.notificationRelayURL },
+            set: { notificationManager.notificationRelayURL = $0 }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,11 +39,11 @@ struct PermissionsView: View {
                     Text("To change the voice, open ChatGPT settings for the account you use with Codex on your Mac. Your choice also applies in ChatGPT.")
                 }
 
-                if model.isPaired {
+                if pairingCoordinator.isPaired {
                     Section {
                         LabeledContent(
                             "Desktop authority",
-                            value: model.snapshot.map {
+                            value: sessionStore.snapshot.map {
                                 RemoteAppModel.Authority($0.authorization.defaultLevel).rawValue.capitalized
                             } ?? "Unknown"
                         )
@@ -64,36 +54,38 @@ struct PermissionsView: View {
                     Section("Pairing") {
                         LabeledContent(
                             "Status",
-                            value: model.connectionStatusLabel
+                            value: connectionSupervisor.connectionStatusLabel
                         )
-                        if model.connectionState != .connected {
+                        if connectionSupervisor.connectionState != .connected {
                             Button("Reconnect") { model.retryConnection() }
                         }
-                        Button("Unpair", role: .destructive) { model.unpair() }
+                        Button("Unpair", role: .destructive) {
+                            showingUnpairConfirmation = true
+                        }
                     }
 
                     Section {
-                        TextField("Relay URL (optional)", text: $model.notificationRelayURL, prompt: Text(""))
-                            .remoteInputPrompt("Relay URL (optional)", isEmpty: model.notificationRelayURL.isEmpty)
+                        TextField("Relay URL (optional)", text: notificationRelayURLBinding, prompt: Text(""))
+                            .remoteInputPrompt("Relay URL (optional)", isEmpty: notificationManager.notificationRelayURL.isEmpty)
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)
                             .autocorrectionDisabled()
                         Button("Enable attention notifications") { model.enableNotifications() }
-                        LabeledContent("Status", value: model.notificationStatus)
+                        LabeledContent("Status", value: notificationManager.notificationStatus)
                     } header: {
                         Text("Notifications")
                     } footer: {
                         Text("The relay receives only encrypted notification bytes and routing metadata. Leave the URL blank when no relay is configured.")
                     }
 
-                    if let diagnostics = model.diagnostics {
+                    if let diagnostics = connectionSupervisor.diagnostics {
                         Section("Diagnostics") {
-                            LabeledContent("Connection", value: model.lastConnectionEvent)
-                            LabeledContent("Transport", value: model.transportStatus)
-                            if model.transportStatus == "Iroh" {
-                                LabeledContent("Iroh path", value: model.irohPathStatus)
+                            LabeledContent("Connection", value: connectionSupervisor.lastConnectionEvent)
+                            LabeledContent("Transport", value: connectionSupervisor.transportStatus)
+                            if connectionSupervisor.transportStatus == "Iroh" {
+                                LabeledContent("Iroh path", value: connectionSupervisor.irohPathStatus)
                             }
-                            LabeledContent("Network", value: model.networkStatus)
+                            LabeledContent("Network", value: connectionSupervisor.networkStatus)
                             LabeledContent(
                                 "Last snapshot",
                                 value: diagnostics.lastSnapshotAt.map { Self.dateFormatter.string(from: $0) } ?? "Never"
@@ -115,14 +107,14 @@ struct PermissionsView: View {
                 }
 
                 Section {
-                    if let entry = model.reconnectHistory.last {
+                    if let entry = connectionSupervisor.reconnectHistory.last {
                         LabeledContent("Last attempt", value: entry.startedAt, format: .dateTime.hour().minute().second())
                         if let reason = entry.reason {
                             LabeledContent("Outcome", value: reason.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
                         } else {
                             LabeledContent("Outcome", value: "Connected")
                         }
-                        if let report = RemoteReconnectDiagnostics.report(model.reconnectHistory) {
+                        if let report = RemoteReconnectDiagnostics.report(connectionSupervisor.reconnectHistory) {
                             ShareLink(item: report) {
                                 Label("Share connection diagnostics", systemImage: "square.and.arrow.up")
                             }
@@ -144,8 +136,27 @@ struct PermissionsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .task {
-                if model.isPaired { model.refreshDiagnostics() }
+            .confirmationDialog(
+                "Unpair this device?",
+                isPresented: $showingUnpairConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Unpair", role: .destructive) {
+                    dismiss()
+                    model.unpair()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You will need to scan a new pairing code on your Mac to reconnect.")
+            }
+            .onAppear {
+                model.isSettingsPresented = true
+                if pairingCoordinator.isPaired {
+                    model.refreshDiagnosticsIfSettingsOpen()
+                }
+            }
+            .onDisappear {
+                model.isSettingsPresented = false
             }
         }
     }

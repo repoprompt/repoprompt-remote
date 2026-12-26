@@ -118,7 +118,9 @@ final class RemoteModelCatalogTests: XCTestCase {
             controls: .init(agent: .init(isMutable: false), model: controls.model, reasoningEffort: controls.reasoningEffort),
             supportsStartSelection: false, isEnabled: true
         )
-        XCTAssertFalse(noAllowedAgents.allows("gpt-6.3", for: codex.id))
+        XCTAssertTrue(noAllowedAgents.allows("gpt-6.3", for: codex.id))
+        XCTAssertFalse(noAllowedAgents.allows("gpt-6.3-east", for: codex.id))
+        XCTAssertFalse(noAllowedAgents.allows("gpt-6.3", for: other.id))
     }
 
     func testAgentSwitchHonorsAllowedAgentsAndUsesTheNewProvidersCatalog() {

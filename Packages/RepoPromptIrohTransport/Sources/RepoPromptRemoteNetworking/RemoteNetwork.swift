@@ -91,13 +91,13 @@ public final class RemoteNetworkEndpoint: Sendable {
         return RemoteNetworkConnection(connection)
     }
 
-    @MainActor
     public func listen(
         onAccept: @escaping @MainActor () -> Void,
         onFailure: @escaping @MainActor (Error) -> Void,
         handle: @escaping @MainActor (RemoteNetworkRequest) async -> Void
     ) -> Task<Void, Never> {
-        Task {
+        let endpoint = endpoint
+        return Task.detached(priority: .userInitiated) {
             var backoff = RemoteConnectionBackoff()
             while !Task.isCancelled {
                 do {
@@ -107,11 +107,16 @@ public final class RemoteNetworkEndpoint: Sendable {
                         return
                     }
                     backoff.connected()
-                    onAccept()
-                    Task { @MainActor in await handle(RemoteNetworkRequest(request)) }
+                    await onAccept()
+                    Task.detached(priority: .userInitiated) {
+                        // Decode incoming wire JSON off @MainActor before dispatching to the handler.
+                        let decoded = RemoteNetworkRequest.decodeFrameResult(from: request)
+                        let networkRequest = RemoteNetworkRequest(request, decodedFrameResult: decoded)
+                        await handle(networkRequest)
+                    }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    onFailure(error)
+                    await onFailure(error)
                     backoff.failed(at: .now)
                     if let next = backoff.nextAttempt {
                         try? await ContinuousClock().sleep(until: next)
@@ -175,9 +180,14 @@ final class RemoteNetworkConnection: Sendable {
 
 public struct RemoteNetworkRequest: Sendable {
     private let request: IncomingRequest
+    private let decodedFrameResult: Result<RemoteWireFrame, Error>?
 
-    fileprivate init(_ request: IncomingRequest) {
+    fileprivate init(
+        _ request: IncomingRequest,
+        decodedFrameResult: Result<RemoteWireFrame, Error>? = nil
+    ) {
         self.request = request
+        self.decodedFrameResult = decodedFrameResult
     }
 
     public var peerEndpointID: String { request.peerEndpointId() }
@@ -185,6 +195,31 @@ public struct RemoteNetworkRequest: Sendable {
     public var path: RemoteIrohPathKind { RemoteNetwork.path(from: request.pathSummary()) }
 
     public func frame() throws -> RemoteWireFrame {
+        if let decodedFrameResult {
+            return try decodedFrameResult.get()
+        }
+        return try Self.decodeFrame(from: request)
+    }
+
+    public nonisolated func respond(_ frame: RemoteWireFrame) async throws {
+        try Task.checkCancellation()
+        // Encode potentially large (up to 8 MiB) wire frames off @MainActor.
+        let encoded = try await Task.detached(priority: .userInitiated) {
+            try Self.encodeFrame(frame)
+        }.value
+        try Task.checkCancellation()
+        try await request.respond(payload: encoded)
+    }
+
+    public func close() {
+        request.close()
+    }
+
+    fileprivate static func decodeFrameResult(from request: IncomingRequest) -> Result<RemoteWireFrame, Error> {
+        Result { try decodeFrame(from: request) }
+    }
+
+    private static func decodeFrame(from request: IncomingRequest) throws -> RemoteWireFrame {
         let data = request.payload()
         let maximum = RemoteWireProtocol.maximumClientFrameBytes
         guard data.count <= maximum else {
@@ -193,18 +228,13 @@ public struct RemoteNetworkRequest: Sendable {
         return try JSONDecoder().decode(RemoteWireFrame.self, from: data)
     }
 
-    @MainActor
-    public func respond(_ frame: RemoteWireFrame) async throws {
+    private static func encodeFrame(_ frame: RemoteWireFrame) throws -> Data {
         let direction: RemoteWireDirection = frame.kind == .event ? .serverEvent : .serverResponse
         let encoded = try JSONEncoder().encode(frame)
         guard encoded.count <= direction.maximumEncodedFrameBytes else {
             throw RemoteNetworkError.responseTooLarge
         }
-        try await request.respond(payload: encoded)
-    }
-
-    public func close() {
-        request.close()
+        return encoded
     }
 }
 

@@ -1,29 +1,79 @@
 import Foundation
+import os
 import OSLog
 import RepoPromptRemoteProtocol
+
+protocol FrameExchanging: Sendable {
+    var path: RemoteIrohPathKind { get }
+    func exchange(_ frame: RemoteWireFrame, read operation: RemoteRPCOperation?) async throws -> RemoteWireFrame
+    func localEndpointID() throws -> String
+    func close()
+    func shutdown() async
+}
+
+extension FrameExchanging {
+    func exchange(_ frame: RemoteWireFrame) async throws -> RemoteWireFrame {
+        try await exchange(frame, read: nil)
+    }
+}
+
+private struct IrohFrameExchange: FrameExchanging {
+    let endpoint: RemoteNetworkEndpoint
+    let connection: RemoteNetworkConnection
+
+    var path: RemoteIrohPathKind {
+        connection.path
+    }
+
+    func exchange(_ frame: RemoteWireFrame, read operation: RemoteRPCOperation?) async throws -> RemoteWireFrame {
+        try await connection.exchange(frame, read: operation)
+    }
+
+    func localEndpointID() throws -> String {
+        try endpoint.currentAddress().endpointID
+    }
+
+    func close() {
+        connection.close()
+    }
+
+    func shutdown() async {
+        try? await endpoint.shutdown()
+    }
+}
 
 /// Typed production client over authenticated Iroh QUIC streams. Each RPC is
 /// one bounded bidirectional stream; ordered events use framed replay polling
 /// from the reducer cursor so disconnects and stale cursors retain the same
 /// authoritative recovery after a reconnect.
-public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unchecked Sendable {
+public actor RemoteIrohGatewayTransport: RemoteConnectionCandidate {
     private static let unpairLogger = Logger(subsystem: "com.repoprompt.remote", category: "Unpair")
+    static let defaultEventIdleDelay: Duration = .milliseconds(500)
+    static let defaultEventStreamBufferCapacity = 256
 
-    private let endpoint: RemoteNetworkEndpoint
-    private let connection: RemoteNetworkConnection
+    private struct SyncState: Sendable {
+        var isClosed = false
+        var refreshedServerAddress: RemoteIrohEndpointAddress?
+    }
+
+    private let exchange: any FrameExchanging
     private let desktopInstanceID: String
     private let deviceID: String
     private let credential: String
     private let expectedServerEndpointID: String
+    private let eventIdleDelay: Duration
+    private let eventStreamBufferCapacity: Int
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
-    private let lock = NSLock()
-    private var isClosed = false
     private var sessionID: UUID?
-    public private(set) var refreshedServerAddress: RemoteIrohEndpointAddress?
+    private let syncState = OSAllocatedUnfairLock(initialState: SyncState())
 
-    public var irohPath: RemoteIrohPathKind? {
-        connection.path
+    public nonisolated var refreshedServerAddress: RemoteIrohEndpointAddress? {
+        syncState.withLock(\.refreshedServerAddress)
+    }
+
+    public nonisolated var irohPath: RemoteIrohPathKind? {
+        exchange.path
     }
 
     private init(
@@ -34,12 +84,32 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         credential: String,
         expectedServerEndpointID: String
     ) {
-        self.endpoint = endpoint
-        self.connection = connection
+        self.init(
+            exchange: IrohFrameExchange(endpoint: endpoint, connection: connection),
+            desktopInstanceID: desktopInstanceID,
+            deviceID: deviceID,
+            credential: credential,
+            expectedServerEndpointID: expectedServerEndpointID
+        )
+    }
+
+    init(
+        exchange: any FrameExchanging,
+        desktopInstanceID: String,
+        deviceID: String,
+        credential: String,
+        expectedServerEndpointID: String,
+        eventIdleDelay: Duration = RemoteIrohGatewayTransport.defaultEventIdleDelay,
+        eventStreamBufferCapacity: Int = RemoteIrohGatewayTransport.defaultEventStreamBufferCapacity
+    ) {
+        precondition(eventStreamBufferCapacity > 0, "Event stream buffer capacity must be positive")
+        self.exchange = exchange
         self.desktopInstanceID = desktopInstanceID
         self.deviceID = deviceID
         self.credential = credential
         self.expectedServerEndpointID = expectedServerEndpointID
+        self.eventIdleDelay = eventIdleDelay
+        self.eventStreamBufferCapacity = eventStreamBufferCapacity
     }
 
     public static func endpointID(for identitySecret: Data) throws -> String {
@@ -201,12 +271,13 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         let request = try RemoteWireFrame(
             kind: .pairingConfirm,
             messageID: UUID(),
-            encoding: RemotePairingConfirmation(attemptID: attemptID, authentication: authentication)
+            encoding: RemotePairingConfirmation(attemptID: attemptID, authentication: authentication),
+            encoder: encoder
         )
         let response = try await send(request)
         guard response.messageID == request.messageID else { throw RemoteIrohTransportError.unexpectedFrame }
         guard response.kind == .pairingConfirmed else { throw Self.remoteError(from: response) }
-        guard try response.decodedPayload(as: UUID.self, expectedKind: .pairingConfirmed) == attemptID else {
+        guard try response.decodedPayload(as: UUID.self, expectedKind: .pairingConfirmed, decoder: decoder) == attemptID else {
             throw RemoteIrohTransportError.unexpectedFrame
         }
     }
@@ -238,7 +309,7 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         diagnostics.enter(.syncConfirmation)
         guard let ticket = response.syncTicket else { throw RemoteIrohTransportError.unexpectedFrame }
         let request = try RemoteWireFrame(
-            kind: .syncConfirm, messageID: UUID(), sessionID: sessionID, encoding: ticket
+            kind: .syncConfirm, messageID: UUID(), sessionID: sessionID, encoding: ticket, encoder: encoder
         )
         try Task.checkCancellation()
         let acknowledgement = try await send(request)
@@ -246,7 +317,7 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
             throw RemoteIrohTransportError.unexpectedFrame
         }
         guard acknowledgement.kind == .syncConfirmed else { throw Self.remoteError(from: acknowledgement) }
-        guard try acknowledgement.decodedPayload(as: UUID.self, expectedKind: .syncConfirmed) == ticket else {
+        guard try acknowledgement.decodedPayload(as: UUID.self, expectedKind: .syncConfirmed, decoder: decoder) == ticket else {
             throw RemoteIrohTransportError.unexpectedFrame
         }
         return snapshot
@@ -332,44 +403,41 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         )
     }
 
-    public func events(after cursor: UInt64) -> AsyncThrowingStream<RemoteEvent, Error> {
-        AsyncThrowingStream { continuation in
+    public nonisolated func events(after cursor: UInt64) -> AsyncThrowingStream<RemoteEvent, Error> {
+        let idleDelay = eventIdleDelay
+        return AsyncThrowingStream(bufferingPolicy: .bufferingOldest(eventStreamBufferCapacity)) { continuation in
             let task = Task { [weak self] in
                 guard let self else { return continuation.finish() }
                 var nextCursor = cursor
                 do {
                     while !Task.isCancelled {
-                        let subscription = RemoteEventSubscriptionRequest(
-                            desktopInstanceID: desktopInstanceID,
-                            after: nextCursor
-                        )
-                        let request = try RemoteWireFrame(
-                            kind: .eventSubscribe,
-                            messageID: UUID(),
-                            sessionID: sessionID,
-                            encoding: subscription
-                        )
-                        let response = try await send(request)
-                        guard response.messageID == request.messageID else {
-                            throw RemoteIrohTransportError.unexpectedFrame
-                        }
-                        switch response.kind {
-                        case .event:
-                            let events = try response.decodedPayload(
-                                as: [RemoteEvent].self,
-                                expectedKind: .event
-                            )
+                        let poll = try await self.pollEvents(after: nextCursor)
+                        switch poll {
+                        case let .events(events):
+                            if events.isEmpty {
+                                // Prevent a tight spin loop when a server returns an empty event batch.
+                                try await Task.sleep(for: idleDelay)
+                                continue
+                            }
                             for event in events {
                                 try Task.checkCancellation()
-                                continuation.yield(event)
-                                nextCursor = max(nextCursor, event.sequence)
+                                switch continuation.yield(event) {
+                                case .enqueued:
+                                    nextCursor = max(nextCursor, event.sequence)
+                                case .dropped:
+                                    // A stalled consumer must resync from a fresh snapshot rather than
+                                    // accumulating unbounded memory or observing a sequence gap.
+                                    continuation.finish(throwing: RemoteGatewayError.snapshotRequired)
+                                    return
+                                case .terminated:
+                                    return
+                                @unknown default:
+                                    continuation.finish(throwing: RemoteGatewayError.snapshotRequired)
+                                    return
+                                }
                             }
                         case .heartbeat:
-                            try await Task.sleep(for: .milliseconds(500))
-                        case .streamError:
-                            throw Self.remoteError(from: response)
-                        default:
-                            throw RemoteIrohTransportError.unexpectedFrame
+                            try await Task.sleep(for: idleDelay)
                         }
                     }
                     continuation.finish()
@@ -381,15 +449,54 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         }
     }
 
-    public func close() {
-        lock.lock()
-        let shouldClose = !isClosed
-        isClosed = true
-        lock.unlock()
+    public nonisolated func close() {
+        let shouldClose = syncState.withLock { state in
+            guard !state.isClosed else { return false }
+            state.isClosed = true
+            return true
+        }
         guard shouldClose else { return }
-        connection.close()
-        let endpoint = endpoint
-        Task { try? await endpoint.shutdown() }
+        exchange.close()
+        let exchange = exchange
+        Task { await exchange.shutdown() }
+    }
+
+    private enum EventPollOutcome: Sendable {
+        case events([RemoteEvent])
+        case heartbeat
+    }
+
+    private func pollEvents(after cursor: UInt64) async throws -> EventPollOutcome {
+        let subscription = RemoteEventSubscriptionRequest(
+            desktopInstanceID: desktopInstanceID,
+            after: cursor
+        )
+        let request = try RemoteWireFrame(
+            kind: .eventSubscribe,
+            messageID: UUID(),
+            sessionID: sessionID,
+            encoding: subscription,
+            encoder: encoder
+        )
+        let response = try await send(request)
+        guard response.messageID == request.messageID else {
+            throw RemoteIrohTransportError.unexpectedFrame
+        }
+        switch response.kind {
+        case .event:
+            let events = try response.decodedPayload(
+                as: [RemoteEvent].self,
+                expectedKind: .event,
+                decoder: decoder
+            )
+            return .events(events)
+        case .heartbeat:
+            return .heartbeat
+        case .streamError:
+            throw Self.remoteError(from: response)
+        default:
+            throw RemoteIrohTransportError.unexpectedFrame
+        }
     }
 
     private var authentication: RemoteAuthenticatedHello {
@@ -407,19 +514,21 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         let request = try RemoteWireFrame(
             kind: .authenticatedHello,
             messageID: requestID,
-            encoding: authentication
+            encoding: authentication,
+            encoder: encoder
         )
         let response = try await send(request)
         try Self.validateAuthenticationResponse(response, requestID: requestID)
         let accepted = try response.decodedPayload(
             as: RemoteHelloAccepted.self,
-            expectedKind: .helloAccepted
+            expectedKind: .helloAccepted,
+            decoder: decoder
         )
         guard RemoteProtocol.supports(accepted.protocolVersion),
               accepted.wireVersion == RemoteWireProtocol.currentVersion,
               accepted.desktopInstanceID == desktopInstanceID,
               accepted.serverEndpointID == expectedServerEndpointID,
-              accepted.clientEndpointID == (try endpoint.currentAddress().endpointID),
+              accepted.clientEndpointID == (try exchange.localEndpointID()),
               accepted.deviceID == deviceID
         else {
             throw RemoteIrohTransportError.serverEndpointMismatch
@@ -428,7 +537,7 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
         if let address = accepted.serverAddress, address.endpointID == expectedServerEndpointID,
            let addressJSON = address.transportAddressJSON, !addressJSON.isEmpty, addressJSON.utf8.count <= 16 * 1_024
         {
-            refreshedServerAddress = address
+            syncState.withLock { $0.refreshedServerAddress = address }
         }
     }
 
@@ -461,16 +570,18 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
                 operation: operation,
                 payload: payload,
                 acceptsCompressedSnapshot: operation == .snapshot ? true : nil
-            )
+            ),
+            encoder: encoder
         )
-        let frame = try await connection.exchange(request, read: operation)
+        let frame = try await exchange.exchange(request, read: operation)
         guard frame.messageID == messageID else { throw RemoteIrohTransportError.unexpectedFrame }
         guard frame.kind == .rpcResponse else {
             throw Self.remoteError(from: frame)
         }
         let response = try frame.decodedPayload(
             as: RemoteRPCResponse.self,
-            expectedKind: .rpcResponse
+            expectedKind: .rpcResponse,
+            decoder: decoder
         )
         guard operation == .snapshot || response.uncompressedSnapshotBytes == nil else {
             throw RemoteGatewayError.invalidResponse
@@ -491,7 +602,7 @@ public final class RemoteIrohGatewayTransport: RemoteConnectionCandidate, @unche
     }
 
     private func send(_ frame: RemoteWireFrame) async throws -> RemoteWireFrame {
-        try await connection.exchange(frame)
+        try await exchange.exchange(frame)
     }
 
     private static func remoteError(from frame: RemoteWireFrame) -> Error {

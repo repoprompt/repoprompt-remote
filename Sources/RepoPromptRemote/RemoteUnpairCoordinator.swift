@@ -44,6 +44,7 @@ struct RemoteUnpairWork {
 @MainActor
 private final class RemoteUnpairRunState {
     var isTerminal = false
+    var operationTask: Task<Void, Never>?
 }
 
 enum RemoteUnpairCoordinator {
@@ -60,9 +61,9 @@ enum RemoteUnpairCoordinator {
         onCompletion: @escaping @MainActor (RemoteUnpairRemoteOutcome) -> Void = { _ in }
     ) -> RemoteUnpairWork {
         let state = RemoteUnpairRunState()
-        var operationTask: Task<Void, Never>!
 
-        operationTask = Task { @MainActor in
+        let operationTask = Task { @MainActor in
+            defer { state.operationTask = nil }
             guard !attempts.isEmpty else {
                 state.isTerminal = true
                 onCompletion(.noTransport)
@@ -78,6 +79,7 @@ enum RemoteUnpairCoordinator {
                 guard !state.isTerminal else { return }
                 state.isTerminal = true
                 attempts.forEach { $0.cancel() }
+                state.operationTask?.cancel()
                 onCompletion(.timedOut)
             }
             defer {
@@ -119,6 +121,7 @@ enum RemoteUnpairCoordinator {
             state.isTerminal = true
             onCompletion(.failed)
         }
+        state.operationTask = operationTask
 
         localCleanup()
 

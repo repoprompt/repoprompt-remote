@@ -87,9 +87,14 @@ public actor RemoteEventReplayBuffer {
         after cursor: UInt64?,
         desktopInstanceID: String
     ) -> RemoteEventReplayResult {
-        guard let cursor else { return .events(events) }
-        guard cursor <= latestCursor() else { return .snapshotRequired }
-        guard let first = events.first else { return .events([]) }
+        guard let cursor else {
+            return .events(events.filter { $0.desktopInstanceID == desktopInstanceID })
+        }
+        let latest = latestCursor()
+        guard cursor <= latest else { return .snapshotRequired }
+        guard let first = events.first else {
+            return cursor == latest ? .events([]) : .snapshotRequired
+        }
         guard cursor >= first.sequence - 1 else { return .snapshotRequired }
 
         return .events(events.filter {
@@ -131,7 +136,7 @@ public actor RemoteEventReplayBuffer {
     }
 
     public func latestCursor() -> UInt64 {
-        events.last?.sequence ?? 0
+        nextSequence - 1
     }
 
     public func removeAll() {

@@ -1,16 +1,23 @@
-import SwiftUI
 import RepoPromptRemoteProtocol
+import SwiftUI
 
 struct RemoteChatSidebar<ProjectButton: View>: View {
     let workspace: RemoteWorkspaceSummary?
     let historyPhase: RemoteWorkspaceHistory.Phase?
+    let hasMore: Bool
+    let isConnected: Bool
     let rows: [RemoteSessionNavigationRow]
     let selection: UUID?
+    var registerSearchShortcut = true
     let onSelect: (RemoteChatListItem) -> Void
     let onNewSession: (() -> Void)?
     let onResumeDraft: (() -> Void)?
+    let onRetryHistory: () -> Void
+    let onLoadMore: () -> Void
+    let onConnectionDetails: () -> Void
     let onSettings: () -> Void
     @ViewBuilder let projectButton: () -> ProjectButton
+
     @State private var search = ""
     @FocusState private var searchPresented: Bool
 
@@ -48,13 +55,28 @@ struct RemoteChatSidebar<ProjectButton: View>: View {
                         }
                     }
                     ForEach(matches) { row in
-                        RemoteChatSidebarRow(row: row)
-                            .tag(row.id)
+                        RemoteSessionRowContent(
+                            row: row,
+                            isSelected: selection == row.id,
+                            showsSelectionBackground: false
+                        )
+                        .tag(row.id)
                     }
                     if matches.isEmpty, !query.isEmpty {
-                        Text("No matching chats").font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        RemoteHistoryFooter(phase: historyPhase, hasWorkspace: workspace != nil, isEmpty: rows.isEmpty)
+                        Text("No matching chats")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if query.isEmpty || hasMore || historyPhase == .loading || historyPhase == .failed {
+                        RemoteHistoryFooter(
+                            phase: historyPhase,
+                            hasWorkspace: workspace != nil,
+                            isEmpty: rows.isEmpty,
+                            isConnected: isConnected,
+                            hasMore: hasMore,
+                            onRetry: onRetryHistory,
+                            onLoadMore: onLoadMore
+                        )
                     }
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
@@ -66,14 +88,19 @@ struct RemoteChatSidebar<ProjectButton: View>: View {
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .top, spacing: 0) {
                 RemoteSearchField(
-                    title: "Search chats", text: $search, focus: $searchPresented,
-                    singleMatch: !query.isEmpty && matches.count == 1
+                    title: "Search chats",
+                    text: $search,
+                    focus: $searchPresented,
+                    singleMatch: !query.isEmpty && matches.count == 1,
+                    registerKeyboardShortcut: registerSearchShortcut
                 ) {
                     searchPresented = false
-                    if !query.isEmpty, matches.count == 1, let match = matches.first { select(match.item) }
+                    if !query.isEmpty, matches.count == 1, let match = matches.first {
+                        select(match.item)
+                    }
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 2)
+                .padding(.vertical, 4)
                 .background(.background)
             }
             .onChange(of: workspace?.workspaceID) { _, _ in endSearch() }
@@ -85,9 +112,12 @@ struct RemoteChatSidebar<ProjectButton: View>: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !filtering {
-                RemoteNavigationFooter(onSettings: onSettings)
-                    .padding(.leading, 12)
-                    .background(.background)
+                RemoteNavigationFooter(
+                    onConnectionDetails: onConnectionDetails,
+                    onSettings: onSettings
+                )
+                .padding(.leading, 12)
+                .background(.background)
             }
         }
         .navigationTitle("Workspace")
@@ -106,15 +136,19 @@ struct RemoteChatSidebar<ProjectButton: View>: View {
     }
 }
 
-private struct RemoteChatSidebarRow: View {
+/// Shared row presentation used by both iPad `RemoteChatSidebar` and iPhone `RemoteNavigationDrawer`
+/// so search matches and saved chats display title, subtitle/preview, status plate, and draft badge consistently.
+struct RemoteSessionRowContent: View {
     let row: RemoteSessionNavigationRow
+    let isSelected: Bool
+    let showsSelectionBackground: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             RemoteSessionStatusPlate(row: row)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.item.title)
-                    .font(.footnote.weight(.semibold))
+                    .font(.footnote.weight(isSelected ? .semibold : .medium))
                     .lineLimit(2)
                 Text(row.item.detail ?? row.item.status)
                     .font(.caption2)
@@ -125,19 +159,26 @@ private struct RemoteChatSidebarRow: View {
             RemoteDraftIndicator(item: row.item)
         }
         .padding(.leading, CGFloat(min(row.depth, 5)) * 8)
-        .frame(minHeight: 44)
+        .padding(.horizontal, showsSelectionBackground ? 5 : 0)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+        .background(
+            showsSelectionBackground && isSelected ? Color.remoteWarmOrange.opacity(0.13) : .clear,
+            in: RoundedRectangle(cornerRadius: 8)
+        )
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(showsSelectionBackground && isSelected ? .isSelected : [])
     }
 }
 
 struct RemoteDraftIndicator: View {
-    @EnvironmentObject private var model: RemoteAppModel
+    @Environment(RemoteComposerDraftStore.self) private var composerDrafts
     let item: RemoteChatListItem
 
     var body: some View {
         let key = RemoteDraftKey(workspaceID: item.workspaceID, sessionID: item.id)
-        if let indicator = model.composerDrafts.indicators[key] {
+        if let indicator = composerDrafts.indicators[key] {
             Text(indicator == .sending ? "Sending" : "Draft")
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
@@ -151,13 +192,13 @@ struct RemoteDraftIndicator: View {
 }
 
 struct RemoteNewChatDraftButton: View {
-    @EnvironmentObject private var model: RemoteAppModel
+    @Environment(RemoteComposerDraftStore.self) private var composerDrafts
     let workspaceID: String
     let action: () -> Void
 
     var body: some View {
         let key = RemoteDraftKey(workspaceID: workspaceID, sessionID: nil)
-        if let indicator = model.composerDrafts.indicators[key] {
+        if let indicator = composerDrafts.indicators[key] {
             Button(action: action) {
                 Label(indicator == .sending ? "Sending…" : "Resume draft", systemImage: "square.and.pencil")
                     .font(.footnote.weight(.semibold))
@@ -174,82 +215,92 @@ struct RemoteNewChatDraftButton: View {
 }
 
 struct RemoteHistoryFooter: View {
-    @EnvironmentObject private var model: RemoteAppModel
     let phase: RemoteWorkspaceHistory.Phase?
     let hasWorkspace: Bool
     let isEmpty: Bool
+    let isConnected: Bool
+    let hasMore: Bool
+    let onRetry: () -> Void
+    let onLoadMore: () -> Void
 
     @ViewBuilder
     var body: some View {
-        switch phase {
-        case .loading?, nil:
-            if hasWorkspace {
-                ProgressView("Loading saved chats…")
-                    .controlSize(.small)
-                    .padding(8)
+        if !isConnected {
+            if hasWorkspace, isEmpty || phase == .failed {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Offline — connect to load saved chats.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Reconnect", action: onRetry)
+                        .font(.footnote.weight(.medium))
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
-        case .failed?:
-            Button("Retry loading saved chats", action: model.retryChatList)
+        } else {
+            switch phase {
+            case .loading?, nil:
+                if hasWorkspace {
+                    ProgressView(isEmpty || !hasMore ? "Loading saved chats…" : "Loading earlier chats…")
+                        .controlSize(.small)
+                        .padding(8)
+                }
+            case .failed?:
+                Button(
+                    hasMore && !isEmpty ? "Retry loading earlier chats" : "Retry loading saved chats",
+                    action: hasMore && !isEmpty ? onLoadMore : onRetry
+                )
                 .font(.footnote)
-                .padding(8)
-        case .limited?:
-            Text("Update the Mac to see all saved chats.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(8)
-        default:
-            if isEmpty {
-                Text("No chats in this project yet.")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 8)
+            case .limited?:
+                Text("Update the Mac to see all saved chats.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(8)
+            case .loaded?:
+                if isEmpty {
+                    Text("No chats in this project yet.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                } else if hasMore {
+                    Button(action: onLoadMore) {
+                        Label("Load earlier chats", systemImage: "clock.arrow.circlepath")
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 8)
+                }
             }
         }
-    }
-}
-
-struct RemoteWorkspaceButton: View {
-    @EnvironmentObject private var model: RemoteAppModel
-    let workspace: RemoteWorkspaceSummary?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: workspace?.isOpen == true ? "folder.fill" : "folder")
-                    .foregroundStyle(Color.remoteWarmOrange)
-                    .frame(width: 18)
-                Text(workspace?.name ?? "Choose a project")
-                    .font(.footnote.weight(.semibold))
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-            }
-            .font(.footnote)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(model.workspaces.isEmpty)
-        .accessibilityHint("Shows available projects")
     }
 }
 
 struct RemoteNavigationFooter: View {
-    @EnvironmentObject private var model: RemoteAppModel
-    @State private var showingConnectionDetails = false
+    @Environment(RemoteSessionStore.self) private var sessionStore
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
+
+    let onConnectionDetails: () -> Void
     let onSettings: () -> Void
 
     var body: some View {
         HStack(spacing: 4) {
-            Button { showingConnectionDetails = true } label: {
+            Button(action: onConnectionDetails) {
                 HStack(spacing: 6) {
-                    Circle().fill(connectionStatusColor).frame(width: 6, height: 6)
-                    Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
+                    Circle()
+                        .fill(connectionStatusColor)
+                        .frame(width: 6, height: 6)
+                    Text(sessionStore.snapshot?.desktop.displayName ?? "Paired Mac")
                         .font(.caption.weight(.semibold))
-                    Text(model.connectionStatusLabel)
-                        .font(.caption2).foregroundStyle(.secondary)
+                    Text(connectionSupervisor.connectionStatusLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -257,12 +308,6 @@ struct RemoteNavigationFooter: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Shows connection details")
-            .popover(isPresented: $showingConnectionDetails, attachmentAnchor: .rect(.bounds)) {
-                RemoteConnectionDetailsView()
-                    .environmentObject(model)
-                    .presentationDetents([.medium, .large])
-                    .presentationCompactAdaptation(.sheet)
-            }
 
             Button(action: onSettings) {
                 Image(systemName: "gearshape")
@@ -278,7 +323,9 @@ struct RemoteNavigationFooter: View {
     }
 
     private var connectionStatusColor: Color {
-        if model.connectionState == .connected { return .green }
-        return model.isRecovering ? .yellow : .red
+        RemoteConnectionStatusStyle.color(
+            connectionState: connectionSupervisor.connectionState,
+            isRecovering: connectionSupervisor.isRecovering
+        )
     }
 }

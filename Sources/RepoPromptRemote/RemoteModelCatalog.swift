@@ -40,9 +40,9 @@ struct RemoteModelAccess: Equatable {
     }
 
     func allows(_ modelID: String, for agentID: String) -> Bool {
-        guard canEdit, allowedAgents?.contains(agentID) ?? true else { return false }
+        guard canEdit else { return false }
         if agentID == currentAgentID { return allowedModels?.contains(modelID) ?? true }
-        return canSwitchAgent
+        return canSwitchAgent && (allowedAgents?.contains(agentID) ?? true)
     }
 }
 

@@ -77,6 +77,55 @@ final class RemoteTransportContractTests: XCTestCase {
         }
     }
 
+    func testSnapshotCompressionCompressesLargePayloadsAboveOneMiB() throws {
+        // Construct a compressible JSON-like snapshot strictly larger than 1 MiB (~2 MiB).
+        let unit = #"{"workspaceID":"workspace-1","sessionName":"Long Session","status":"running","summary":"Repetitive state projection payload"}"#
+        let repeatCount = (2 * 1_024 * 1_024) / unit.utf8.count + 1
+        let largeSnapshot = Data(String(repeating: unit, count: repeatCount).utf8)
+        XCTAssertGreaterThan(largeSnapshot.count, 1_048_576)
+
+        let response = RemoteRPCResponse(result: largeSnapshot, compressSnapshot: true)
+        XCTAssertEqual(response.uncompressedSnapshotBytes, largeSnapshot.count)
+        let compressed = try XCTUnwrap(response.result)
+        XCTAssertLessThan(compressed.count, largeSnapshot.count / 10)
+        XCTAssertEqual(try response.decodedResult(), largeSnapshot)
+
+        // Encoded frame fits comfortably within the server response limit.
+        let frame = try RemoteWireFrame(kind: .rpcResponse, encoding: response)
+        XCTAssertNoThrow(try frame.validateEncodedLimit(direction: .serverResponse))
+    }
+
+    func testSnapshotCompressionRejectsDecompressionBombs() throws {
+        // A highly compressible 256 KiB payload whose true expanded size exceeds a smaller claimed size.
+        let bombSource = Data(repeating: 0, count: 256 * 1_024)
+        let compressed = try XCTUnwrap(RemoteSnapshotCompression.encode(bombSource))
+        XCTAssertLessThan(compressed.count, 4_096)
+
+        // Claiming a smaller expected size than the actual decompressed output must fail.
+        XCTAssertThrowsError(
+            try RemoteSnapshotCompression.decode(compressed, expectedBytes: 4_096)
+        ) { error in
+            XCTAssertEqual(error as? RemoteWireContractError, .malformedPayload)
+        }
+
+        // Claiming an expected size above the protocol cap must fail immediately without allocating.
+        XCTAssertThrowsError(
+            try RemoteSnapshotCompression.decode(
+                compressed,
+                expectedBytes: RemoteWireProtocol.maximumSnapshotJSONBytes + 1
+            )
+        ) { error in
+            XCTAssertEqual(error as? RemoteWireContractError, .malformedPayload)
+        }
+
+        // Claiming an expected size smaller than or equal to the compressed payload must fail.
+        XCTAssertThrowsError(
+            try RemoteSnapshotCompression.decode(compressed, expectedBytes: compressed.count)
+        ) { error in
+            XCTAssertEqual(error as? RemoteWireContractError, .malformedPayload)
+        }
+    }
+
     func testIrohPairingContractsRoundTrip() throws {
         let expiry = Date(timeIntervalSince1970: 2000)
         let endpoint = RemoteIrohEndpointAddress(

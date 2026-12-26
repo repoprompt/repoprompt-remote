@@ -50,6 +50,7 @@ enum RemoteMarkdownDocumentParser {
         let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var blocks: [RemoteMarkdownBlock] = []
         var index = 0
+        var inListContext = false
 
         while index < lines.count {
             let line = lines[index]
@@ -57,8 +58,10 @@ enum RemoteMarkdownDocumentParser {
                 index += 1
                 continue
             }
+            let indent = leadingIndent(in: line)
             if let image = imageBlock(line) {
                 blocks.append(image)
+                if indent == 0 { inListContext = false }
                 index += 1
                 continue
             }
@@ -75,10 +78,11 @@ enum RemoteMarkdownDocumentParser {
                     index += 1
                 }
                 blocks.append(.table(RemoteMarkdownTable(header: header, rows: rows)))
+                if indent == 0 { inListContext = false }
                 continue
             }
 
-            if leadingIndent(in: line) >= 4 {
+            if indent >= 4, !(inListContext && listItem(in: line) != nil) {
                 var codeLines: [String] = []
                 while index < lines.count {
                     if isBlank(lines[index]) {
@@ -107,11 +111,13 @@ enum RemoteMarkdownDocumentParser {
                     language: fence.language,
                     code: codeLines.joined(separator: "\n")
                 ))
+                if indent == 0 { inListContext = false }
                 continue
             }
 
             if let heading = heading(in: line) {
                 blocks.append(.heading(level: heading.level, text: heading.text))
+                inListContext = false
                 index += 1
                 continue
             }
@@ -121,12 +127,14 @@ enum RemoteMarkdownDocumentParser {
                let level = setextHeadingLevel(in: lines[index + 1])
             {
                 blocks.append(.heading(level: level, text: normalizedInlineText([line])))
+                inListContext = false
                 index += 2
                 continue
             }
 
             if isThematicBreak(line) {
                 blocks.append(.thematicBreak)
+                inListContext = false
                 index += 1
                 continue
             }
@@ -138,6 +146,7 @@ enum RemoteMarkdownDocumentParser {
                     index += 1
                 }
                 blocks.append(.blockQuote(normalizedInlineText(quoteLines)))
+                if indent == 0 { inListContext = false }
                 continue
             }
 
@@ -149,9 +158,20 @@ enum RemoteMarkdownDocumentParser {
                         index += 1
                         continue
                     }
+                    if isBlank(lines[index]) {
+                        var next = index + 1
+                        while next < lines.count, isBlank(lines[next]) {
+                            next += 1
+                        }
+                        if next < lines.count, listItem(in: lines[next]) != nil {
+                            index = next
+                            continue
+                        }
+                    }
                     break
                 }
                 blocks.append(.list(items))
+                inListContext = true
                 continue
             }
 
@@ -159,7 +179,7 @@ enum RemoteMarkdownDocumentParser {
             while index < lines.count,
                   !isBlank(lines[index]),
                   imageBlock(lines[index]) == nil,
-                  !startsBlock(lines[index], previousParagraphLines: paragraphLines)
+                  !startsBlock(lines[index], previousParagraphLines: paragraphLines, inListContext: inListContext)
             {
                 paragraphLines.append(lines[index])
                 index += 1
@@ -169,6 +189,7 @@ enum RemoteMarkdownDocumentParser {
                 index += 1
             }
             blocks.append(.paragraph(normalizedInlineText(paragraphLines)))
+            if indent == 0 { inListContext = false }
         }
 
         return blocks
@@ -205,6 +226,9 @@ enum RemoteMarkdownDocumentParser {
         let length = trimmed.prefix(while: { $0 == marker }).count
         guard length >= 3 else { return nil }
         let info = trimmed.dropFirst(length).trimmingCharacters(in: .whitespaces)
+        if marker == "`", info.contains("`") {
+            return nil
+        }
         return Fence(
             marker: marker,
             length: length,
@@ -331,13 +355,13 @@ enum RemoteMarkdownDocumentParser {
         return String(line[index...])
     }
 
-    private static func startsBlock(_ line: String, previousParagraphLines: [String]) -> Bool {
+    private static func startsBlock(_ line: String, previousParagraphLines: [String], inListContext: Bool) -> Bool {
         guard !previousParagraphLines.isEmpty else { return false }
         return openingFence(in: line) != nil
             || heading(in: line) != nil
             || isThematicBreak(line)
             || quoteContent(in: line) != nil
-            || listItem(in: line) != nil
+            || ((leadingIndent(in: line) <= 3 || inListContext) && listItem(in: line) != nil)
     }
 
     private static func normalizedInlineText(_ lines: [String]) -> String {
@@ -478,7 +502,7 @@ enum RemoteTranscriptPresentation {
     }
 }
 
-struct RemoteRecordedToolDiff {
+struct RemoteRecordedToolDiff: Equatable {
     let preview: RemoteTranscriptDiffPreview
     let summary: RemoteTranscriptDiffSummary?
 
@@ -699,8 +723,8 @@ enum RemoteToolCardKind: Equatable {
     }
 }
 
-struct RemoteToolDetailPresentation {
-    struct Section {
+struct RemoteToolDetailPresentation: Equatable {
+    struct Section: Equatable {
         let title: String
         let text: String
         let isDiff: Bool

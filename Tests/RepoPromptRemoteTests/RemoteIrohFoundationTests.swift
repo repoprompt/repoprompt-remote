@@ -376,16 +376,13 @@ final class RemoteIrohFoundationTests: XCTestCase {
         XCTAssertEqual(dialStarts.count, 1)
         finishFirstDial?.resume()
         await waitForRecovery { stale.wasClosed }
-        for _ in 0..<5 { model.retryConnection() }
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(dialStarts.count, 1)
-        XCTAssertNil(model.snapshot)
 
         await waitForRecovery(timeout: .seconds(4)) { model.connectionState == .connected }
         XCTAssertEqual(dialStarts.count, 2)
         let firstStart = try XCTUnwrap(dialStarts.first)
         let secondStart = try XCTUnwrap(dialStarts.dropFirst().first)
-        XCTAssertGreaterThanOrEqual(firstStart.duration(to: secondStart), .seconds(2))
+        // Network path switch cancels without penalizing backoff so the new interface dials immediately.
+        XCTAssertLessThan(firstStart.duration(to: secondStart), .seconds(2))
         XCTAssertEqual(model.reconnectHistory.map(\.outcome), [.cancelled, .connected])
         XCTAssertEqual(model.reconnectHistory.first?.reason, .networkChanged)
         XCTAssertEqual(model.reconnectHistory.last?.network, .cellular)

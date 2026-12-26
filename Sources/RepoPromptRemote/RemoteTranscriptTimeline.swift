@@ -24,10 +24,11 @@ enum RemoteTranscriptPresentationState: Equatable {
 }
 
 /// Per-session transcript state. The value owns ordering, identity-based merges,
-/// paging metadata, revision state, and generation guards; networking remains in
-/// `RemoteAppModel`.
+/// paging metadata, revision state, cached presentation elements, and separate
+/// head/older generation guards; networking remains in `RemoteTranscriptStore`.
 struct RemoteTranscriptTimelineState: Equatable {
     private(set) var orderedItems: [RemoteTranscriptItem] = []
+    private(set) var presentationElements: [RemoteTranscriptPresentationElement] = []
     private(set) var itemsByID: [UUID: RemoteTranscriptItem] = [:]
     private(set) var olderCursor: RemoteTranscriptCursor?
     private(set) var hasOlder = false
@@ -41,9 +42,11 @@ struct RemoteTranscriptTimelineState: Equatable {
     private(set) var olderPageState: RemoteTranscriptLoadState = .idle
     private(set) var legacyNextSequenceIndex: Int?
 
-    /// One authoritative mutation generation prevents any older initial/latest/
-    /// older response from replacing state produced by a newer operation.
-    private var mutationGeneration: UInt64 = 0
+    /// Separate generation tracks keep live `.latest` refreshes and backward
+    /// `.older` paging from cancelling or invalidating each other, while a full
+    /// `.initial` load invalidates both tracks.
+    private var headGeneration: UInt64 = 0
+    private var olderGeneration: UInt64 = 0
 
     var isLegacyPaging: Bool {
         pagingMode == .legacyForward
@@ -69,16 +72,24 @@ struct RemoteTranscriptTimelineState: Equatable {
     }
 
     mutating func begin(_ kind: RemoteTranscriptLoadKind) -> UInt64 {
-        mutationGeneration &+= 1
-        if kind != .older || initialLoadState == .loading { initialLoadState = .idle }
-        if kind != .older || latestRefreshState == .loading { latestRefreshState = .idle }
-        if olderPageState == .loading { olderPageState = .idle }
         switch kind {
-        case .initial: initialLoadState = .loading
-        case .latest: latestRefreshState = .loading
-        case .older: olderPageState = .loading
+        case .initial:
+            headGeneration &+= 1
+            olderGeneration &+= 1
+            initialLoadState = .loading
+            latestRefreshState = .idle
+            olderPageState = .idle
+            return headGeneration
+        case .latest:
+            headGeneration &+= 1
+            initialLoadState = .idle
+            latestRefreshState = .loading
+            return headGeneration
+        case .older:
+            olderGeneration &+= 1
+            olderPageState = .loading
+            return olderGeneration
         }
-        return mutationGeneration
     }
 
     @discardableResult
@@ -88,7 +99,21 @@ struct RemoteTranscriptTimelineState: Equatable {
         generation: UInt64,
         requestedRevision: UInt64? = nil
     ) -> Bool {
-        guard generationIsCurrent(generation, for: kind) else { return false }
+        applyCapturingInvalidatedDetails(
+            page,
+            kind: kind,
+            generation: generation,
+            requestedRevision: requestedRevision
+        ).applied
+    }
+
+    mutating func applyCapturingInvalidatedDetails(
+        _ page: RemoteTranscriptPage,
+        kind: RemoteTranscriptLoadKind,
+        generation: UInt64,
+        requestedRevision: UInt64? = nil
+    ) -> (applied: Bool, invalidatedDetailIDs: Set<UUID>) {
+        guard generationIsCurrent(generation, for: kind) else { return (false, []) }
 
         if kind != .older {
             hasLoadedTranscript = true
@@ -97,15 +122,27 @@ struct RemoteTranscriptTimelineState: Equatable {
         let pageMode = page.pagingMode ?? .legacyForward
         let sortedPageItems = Self.sorted(page.items)
         let hadItems = !orderedItems.isEmpty
+        var invalidatedDetailIDs: Set<UUID> = []
 
         switch kind {
         case .initial:
             if hadItems {
-                // Re-entering a transcript or reconnecting fetches the recent page
-                // again. Merge it so already-loaded older rows and their paging
-                // boundary remain stable instead of replacing the visible timeline.
-                merge(sortedPageItems)
-                if pagingMode == nil { pagingMode = pageMode }
+                let overlapsExisting = sortedPageItems.contains { itemsByID[$0.id] != nil }
+                if overlapsExisting {
+                    // Re-entering a transcript or reconnecting fetched a recent page
+                    // that overlaps existing items. Merge so loaded older rows and
+                    // their paging boundary remain stable.
+                    invalidatedDetailIDs = merge(sortedPageItems)
+                    if pagingMode == nil { pagingMode = pageMode }
+                } else {
+                    // No overlap (e.g. >100 items arrived while away): replace stale
+                    // items instead of merging across an unbridgeable gap so paging
+                    // upward via `beforeCursor` naturally fetches intermediate items.
+                    invalidatedDetailIDs = Set(itemsByID.keys)
+                    itemsByID = sortedPageItems.reduce(into: [:]) { $0[$1.id] = $1 }
+                    pagingMode = pageMode
+                    updatePagingMetadata(from: page, mode: pageMode)
+                }
             } else {
                 itemsByID = sortedPageItems.reduce(into: [:]) { $0[$1.id] = $1 }
                 pagingMode = pageMode
@@ -113,7 +150,7 @@ struct RemoteTranscriptTimelineState: Equatable {
             }
             initialLoadState = .idle
         case .latest:
-            merge(sortedPageItems)
+            invalidatedDetailIDs = merge(sortedPageItems)
             if !hadItems {
                 pagingMode = pageMode
                 updatePagingMetadata(from: page, mode: pageMode)
@@ -124,13 +161,13 @@ struct RemoteTranscriptTimelineState: Equatable {
             }
             latestRefreshState = .idle
         case .older:
-            merge(sortedPageItems)
+            invalidatedDetailIDs = merge(sortedPageItems)
             pagingMode = pageMode
             updatePagingMetadata(from: page, mode: pageMode)
             olderPageState = .idle
         }
 
-        orderedItems = Self.sorted(Array(itemsByID.values))
+        rebuildOrderedItems()
         if let pageEpoch = page.transcriptRevisionEpoch {
             if let loadedRevisionEpoch, loadedRevisionEpoch != pageEpoch {
                 loadedRevision = nil
@@ -140,7 +177,7 @@ struct RemoteTranscriptTimelineState: Equatable {
         if let revision = page.transcriptRevision ?? requestedRevision {
             loadedRevision = max(loadedRevision ?? 0, revision)
         }
-        return true
+        return (true, invalidatedDetailIDs)
     }
 
     @discardableResult
@@ -178,7 +215,22 @@ struct RemoteTranscriptTimelineState: Equatable {
             attachments: detailedItem.attachments ?? current.attachments,
             diffSummary: current.diffSummary ?? detailedItem.diffSummary
         )
-        if resort { orderedItems = Self.sorted(Array(itemsByID.values)) }
+        if resort { rebuildOrderedItems() }
+    }
+
+    mutating func cancelInFlightLoads() {
+        if initialLoadState == .loading {
+            initialLoadState = .idle
+            headGeneration &+= 1
+        }
+        if latestRefreshState == .loading {
+            latestRefreshState = .idle
+            headGeneration &+= 1
+        }
+        if olderPageState == .loading {
+            olderPageState = .idle
+            olderGeneration &+= 1
+        }
     }
 
     mutating func resetRevisionEpoch() {
@@ -187,21 +239,34 @@ struct RemoteTranscriptTimelineState: Equatable {
         chatConfiguration = nil
     }
 
-    private mutating func merge(_ items: [RemoteTranscriptItem]) {
+    private mutating func rebuildOrderedItems() {
+        orderedItems = Self.sorted(Array(itemsByID.values))
+        presentationElements = RemoteTranscriptPresentation.elements(from: orderedItems)
+    }
+
+    private mutating func merge(_ items: [RemoteTranscriptItem]) -> Set<UUID> {
+        var invalidated: Set<UUID> = []
         for item in items {
-            if let cached = itemsByID[item.id],
-               cached.text == item.text, cached.toolStatus == item.toolStatus,
-               cached.detailAvailable == item.detailAvailable,
-               cached.diffSummary == item.diffSummary,
-               cached.attachments?.map(\.id) == item.attachments?.map(\.id),
-               cached.detail != nil || cached.detailText != nil
-            {
-                itemsByID[item.id] = item
-                mergeDetails(from: cached, resort: false)
+            if let cached = itemsByID[item.id] {
+                let unchanged = cached.text == item.text
+                    && cached.toolStatus == item.toolStatus
+                    && cached.detailAvailable == item.detailAvailable
+                    && cached.diffSummary == item.diffSummary
+                    && cached.attachments?.map(\.id) == item.attachments?.map(\.id)
+                if unchanged, cached.detail != nil || cached.detailText != nil {
+                    itemsByID[item.id] = item
+                    mergeDetails(from: cached, resort: false)
+                } else {
+                    itemsByID[item.id] = item
+                    if !unchanged, item.detail == nil, item.detailText == nil {
+                        invalidated.insert(item.id)
+                    }
+                }
             } else {
                 itemsByID[item.id] = item
             }
         }
+        return invalidated
     }
 
     private mutating func updatePagingMetadata(
@@ -222,9 +287,14 @@ struct RemoteTranscriptTimelineState: Equatable {
 
     private func generationIsCurrent(
         _ generation: UInt64,
-        for _: RemoteTranscriptLoadKind
+        for kind: RemoteTranscriptLoadKind
     ) -> Bool {
-        generation == mutationGeneration
+        switch kind {
+        case .initial, .latest:
+            generation == headGeneration
+        case .older:
+            generation == olderGeneration
+        }
     }
 
     private static func cursor(for item: RemoteTranscriptItem) -> RemoteTranscriptCursor {
@@ -247,6 +317,7 @@ struct RemoteTranscriptRecentRefreshBatch {
     private let existingItemIDs: Set<UUID>
     private let existingTail: RemoteTranscriptCursor?
     private var fetchedByID: [UUID: RemoteTranscriptItem] = [:]
+    private var newestPage: RemoteTranscriptPage?
     private var lastPage: RemoteTranscriptPage?
 
     init(existingItems: [RemoteTranscriptItem]) {
@@ -255,7 +326,10 @@ struct RemoteTranscriptRecentRefreshBatch {
     }
 
     mutating func append(_ page: RemoteTranscriptPage) -> Bool {
-        for item in page.items { fetchedByID[item.id] = item }
+        if newestPage == nil { newestPage = page }
+        for item in page.items where fetchedByID[item.id] == nil {
+            fetchedByID[item.id] = item
+        }
         lastPage = page
         guard existingTail != nil else { return true }
         if !existingItemIDs.isDisjoint(with: page.items.map(\.id)) { return true }
@@ -274,17 +348,18 @@ struct RemoteTranscriptRecentRefreshBatch {
     }
 
     func combinedPage(requestedRevision: UInt64?) throws -> RemoteTranscriptPage {
-        guard let lastPage else { throw RemoteGatewayError.invalidResponse }
+        guard let newestPage, let lastPage else { throw RemoteGatewayError.invalidResponse }
         return RemoteTranscriptPage(
-            sessionID: lastPage.sessionID,
+            sessionID: newestPage.sessionID,
             items: Array(fetchedByID.values),
             hasMore: false,
-            eventCursor: lastPage.eventCursor,
+            eventCursor: newestPage.eventCursor,
             pagingMode: .recentBackward,
             olderCursor: lastPage.olderCursor,
             hasOlder: lastPage.hasOlder,
-            transcriptRevision: lastPage.transcriptRevision ?? requestedRevision,
-            transcriptRevisionEpoch: lastPage.transcriptRevisionEpoch
+            transcriptRevision: newestPage.transcriptRevision ?? lastPage.transcriptRevision ?? requestedRevision,
+            transcriptRevisionEpoch: newestPage.transcriptRevisionEpoch ?? lastPage.transcriptRevisionEpoch,
+            chatConfiguration: newestPage.chatConfiguration ?? lastPage.chatConfiguration
         )
     }
 

@@ -1,7 +1,8 @@
 import Foundation
 
-struct WorkspaceVoiceWidgetSelection: Equatable {
+struct WorkspaceVoiceWidgetSelection: Equatable, Sendable {
     static let kind = "RepoPromptRemote.StartVoice"
+    private static let ioQueue = DispatchQueue(label: "com.repoprompt.remote.widget-selection", qos: .utility)
 
     let workspaceName: String?
 
@@ -26,5 +27,17 @@ struct WorkspaceVoiceWidgetSelection: Equatable {
             try FileManager.default.removeItem(at: fileURL)
         }
         return true
+    }
+
+    func saveIfChangedInBackground(
+        to fileURL: URL? = nil,
+        completion: (@Sendable (Bool) -> Void)? = nil
+    ) {
+        let selection = self
+        Self.ioQueue.async {
+            let targetURL = fileURL ?? Self.sharedFileURL
+            let didChange = (try? selection.saveIfChanged(to: targetURL)) == true
+            completion?(didChange)
+        }
     }
 }

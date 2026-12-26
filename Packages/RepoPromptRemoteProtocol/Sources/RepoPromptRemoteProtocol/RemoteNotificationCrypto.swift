@@ -14,6 +14,18 @@ public enum RemoteNotificationCryptoError: Error, Sendable, Equatable {
 public enum RemoteNotificationCrypto {
     private static let derivationSalt = Data("RepoPromptRemoteNotification-v1".utf8)
     private static let derivationInfo = Data("paired-device-notification".utf8)
+    private static let legacyVersion = 1
+    private static let currentVersion = 2
+
+    private struct AssociatedData: Encodable {
+        let version: Int
+        let envelopeID: UUID
+        let desktopInstanceID: String
+        let deviceID: String
+        let category: RemoteNotificationCategory
+        let sessionID: UUID?
+        let createdAt: Date
+    }
 
     public static func seal(
         _ payload: RemoteNotificationPayload,
@@ -24,12 +36,22 @@ public enum RemoteNotificationCrypto {
     ) throws -> RemoteNotificationEnvelope {
         let key = try key(for: credential)
         let plaintext = try JSONEncoder.remote.encode(payload)
-        let sealed = try AES.GCM.seal(plaintext, using: key)
+        let aad = try associatedData(
+            version: currentVersion,
+            envelopeID: envelopeID,
+            desktopInstanceID: desktopInstanceID,
+            deviceID: deviceID,
+            category: payload.category,
+            sessionID: payload.sessionID,
+            createdAt: payload.createdAt
+        )
+        let sealed = try AES.GCM.seal(plaintext, using: key, authenticating: aad)
         guard let combined = sealed.combined else { throw RemoteNotificationCryptoError.invalidEnvelope }
         let nonceLength = sealed.nonce.withUnsafeBytes { $0.count }
         let nonce = combined.prefix(nonceLength)
         let ciphertext = combined.dropFirst(nonceLength).dropLast(sealed.tag.count)
         return RemoteNotificationEnvelope(
+            version: currentVersion,
             envelopeID: envelopeID,
             desktopInstanceID: desktopInstanceID,
             deviceID: deviceID,
@@ -48,7 +70,9 @@ public enum RemoteNotificationCrypto {
         expectedDesktopInstanceID: String? = nil,
         expectedDeviceID: String? = nil
     ) throws -> RemoteNotificationPayload {
-        guard envelope.version == 1 else { throw RemoteNotificationCryptoError.unsupportedVersion }
+        guard envelope.version == currentVersion || envelope.version == legacyVersion else {
+            throw RemoteNotificationCryptoError.unsupportedVersion
+        }
         if let expectedDesktopInstanceID, expectedDesktopInstanceID != envelope.desktopInstanceID {
             throw RemoteNotificationCryptoError.desktopMismatch
         }
@@ -65,7 +89,29 @@ public enum RemoteNotificationCrypto {
             ciphertext: ciphertext,
             tag: tag
         )
-        guard let payload = try? JSONDecoder.remote.decode(RemoteNotificationPayload.self, from: AES.GCM.open(sealed, using: key)) else {
+        let plaintext: Data
+        if envelope.version == currentVersion {
+            let aad = try associatedData(
+                version: envelope.version,
+                envelopeID: envelope.envelopeID,
+                desktopInstanceID: envelope.desktopInstanceID,
+                deviceID: envelope.deviceID,
+                category: envelope.category,
+                sessionID: envelope.sessionID,
+                createdAt: envelope.createdAt
+            )
+            guard let decrypted = try? AES.GCM.open(sealed, using: key, authenticating: aad) else {
+                throw RemoteNotificationCryptoError.invalidPayload
+            }
+            plaintext = decrypted
+        } else {
+            guard let decrypted = try? AES.GCM.open(sealed, using: key) else {
+                throw RemoteNotificationCryptoError.invalidPayload
+            }
+            plaintext = decrypted
+        }
+        guard let payload = try? JSONDecoder.remote.decode(RemoteNotificationPayload.self, from: plaintext)
+        else {
             throw RemoteNotificationCryptoError.invalidPayload
         }
         guard payload.category == envelope.category,
@@ -73,6 +119,28 @@ public enum RemoteNotificationCrypto {
               payload.desktopInstanceID == envelope.desktopInstanceID
         else { throw RemoteNotificationCryptoError.categoryMismatch }
         return payload
+    }
+
+    private static func associatedData(
+        version: Int,
+        envelopeID: UUID,
+        desktopInstanceID: String,
+        deviceID: String,
+        category: RemoteNotificationCategory,
+        sessionID: UUID?,
+        createdAt: Date
+    ) throws -> Data {
+        try JSONEncoder.remoteCanonical.encode(
+            AssociatedData(
+                version: version,
+                envelopeID: envelopeID,
+                desktopInstanceID: desktopInstanceID,
+                deviceID: deviceID,
+                category: category,
+                sessionID: sessionID,
+                createdAt: createdAt
+            )
+        )
     }
 
     private static func key(for credential: String) throws -> SymmetricKey {
@@ -90,6 +158,13 @@ private extension JSONEncoder {
     static var remote: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    static var remoteCanonical: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
         return encoder
     }
 }

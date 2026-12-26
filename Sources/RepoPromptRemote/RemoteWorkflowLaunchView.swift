@@ -1,5 +1,5 @@
-import SwiftUI
 import RepoPromptRemoteProtocol
+import SwiftUI
 
 enum RemoteWorkflowCatalogOrdering {
     static func ordered(_ workflows: [RemoteWorkflowDescriptor]) -> [RemoteWorkflowDescriptor] {
@@ -26,9 +26,11 @@ enum RemoteWorkflowCatalogOrdering {
 }
 
 struct RemoteWorkflowLaunchView: View {
+    @Environment(RemoteSessionStore.self) private var sessionStore
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
     @EnvironmentObject private var model: RemoteAppModel
 
-    let workspace: RemoteWorkspaceSummary
+    let workspace: RemoteWorkspaceSummary?
     @Bindable var draft: RemoteComposerDraft
     let onCancel: () -> Void
 
@@ -36,12 +38,21 @@ struct RemoteWorkflowLaunchView: View {
     @State private var showsAllWorkflows = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var liveWorkspace: RemoteWorkspaceSummary? {
+        guard let workspace else { return nil }
+        return sessionStore.workspaces.first(where: { $0.workspaceID == workspace.workspaceID })
+    }
+
+    private var canControlChat: Bool {
+        connectionSupervisor.connectionState == .connected && sessionStore.canDraftChat
+    }
+
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 400 : 238), spacing: 6, alignment: .top)]
     }
 
     private var orderedWorkflows: [RemoteWorkflowDescriptor] {
-        RemoteWorkflowCatalogOrdering.ordered(model.workflowCatalog)
+        RemoteWorkflowCatalogOrdering.ordered(sessionStore.workflowCatalog)
     }
 
     private var featuredWorkflows: [RemoteWorkflowDescriptor] {
@@ -58,9 +69,29 @@ struct RemoteWorkflowLaunchView: View {
     }
 
     var body: some View {
+        Group {
+            if let activeWorkspace = liveWorkspace {
+                launchContent(for: activeWorkspace)
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear {
+            if liveWorkspace == nil {
+                onCancel()
+            }
+        }
+        .onChange(of: liveWorkspace?.workspaceID) { _, workspaceID in
+            if workspaceID == nil {
+                onCancel()
+            }
+        }
+    }
+
+    private func launchContent(for activeWorkspace: RemoteWorkspaceSummary) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                Label(workspace.name, systemImage: "folder")
+                Label(activeWorkspace.name, systemImage: "folder")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
@@ -79,15 +110,18 @@ struct RemoteWorkflowLaunchView: View {
                     }
 
                     if !remainingWorkflows.isEmpty {
-                        DisclosureGroup("All workflows", isExpanded: $showsAllWorkflows) {
+                        DisclosureGroup(isExpanded: $showsAllWorkflows) {
                             LazyVGrid(columns: columns, spacing: 2) {
                                 ForEach(remainingWorkflows, id: \.id) { workflow in
                                     workflowCard(workflow)
                                 }
                             }
                             .padding(.top, 4)
+                        } label: {
+                            Text("All workflows")
+                                .font(.footnote.weight(.semibold))
+                                .frame(minHeight: 44, alignment: .leading)
                         }
-                        .font(.footnote.weight(.semibold))
                     }
                 }
             }
@@ -125,7 +159,7 @@ struct RemoteWorkflowLaunchView: View {
                 }
             }
         }
-        .onChange(of: model.workflowCatalog, initial: true) { _, catalog in
+        .onChange(of: sessionStore.workflowCatalog, initial: true) { _, catalog in
             draft.workflowID = RemoteWorkflowCatalogOrdering.reconciledSelection(draft.workflowID, in: catalog)
             if remainingWorkflows.contains(where: { $0.id == draft.workflowID }) { showsAllWorkflows = true }
         }
@@ -136,7 +170,7 @@ struct RemoteWorkflowLaunchView: View {
             .font(.footnote.weight(.medium))
             .controlSize(.small)
             .tint(Color.remoteWarmOrange)
-            .disabled(!model.canControlChat)
+            .disabled(!canControlChat)
             .padding(.horizontal, 8)
             .frame(minHeight: 44)
             .accessibilityHint("Ask clarifying questions before starting work.")

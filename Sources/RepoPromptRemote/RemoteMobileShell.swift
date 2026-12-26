@@ -1,80 +1,102 @@
+import RepoPromptRemoteProtocol
 import SwiftUI
 import UIKit
-import RepoPromptRemoteProtocol
 
 /// Both navigation styles share selection, notification routing and voice scope.
 /// Keep the split view mounted while an iPad window changes size so resizing
 /// doesn't recreate the conversation, its composer or the workflow draft.
 struct RemoteMobileShell: View {
-    private struct WorkspaceChoices: Identifiable {
-        let id = UUID()
-        let workspaces: [RemoteWorkspaceSummary]
-    }
-
-    private struct VoiceSheet: Identifiable {
-        let id = UUID()
-        let scope: RemoteWorkspaceVoiceController.Scope?
-    }
-
+    @Environment(RemoteSessionStore.self) private var sessionStore
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
+    @Environment(RemotePairingCoordinator.self) private var pairingCoordinator
+    @Environment(RemoteNotificationManager.self) private var notificationManager
+    @Environment(RemoteComposerDraftStore.self) private var composerDrafts
     @EnvironmentObject private var model: RemoteAppModel
     @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var widthClass
-    @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var compactColumn: NavigationSplitViewColumn = .detail
-    @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
-    @State private var drawerIsOpen = false
-    @State private var drawerDragDistance: CGFloat?
-    @State private var workspaceChoices: WorkspaceChoices?
-    @AppStorage("RepoPromptRemote.selectedWorkspaceID") private var selectedWorkspaceID: String?
-    @State private var selectedSessionID: UUID?
-    @State private var allowsInitialChatSelection = true
-    @State private var showingWorkflowLaunch = false
-    @State private var showingSettings = false
-    @State private var showingChatDetails = false
-    @State private var showingInspector = false
-    @State private var showingConnectionDetails = false
-    @State private var voiceSheet: VoiceSheet?
 
-    private var preferredWorkspace: RemoteWorkspaceSummary? {
-        model.workspaces.first(where: \.isOpen) ?? model.workspaces.first
-    }
+    @State private var navigation = RemoteNavigationCoordinator()
+    @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
+    @AppStorage("RepoPromptRemote.selectedWorkspaceID") private var selectedWorkspaceID: String?
+
+    private var usesSplitView: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var selectedWorkspace: RemoteWorkspaceSummary? {
-        guard let selectedWorkspaceID else { return preferredWorkspace }
-        return model.workspaces.first(where: { $0.workspaceID == selectedWorkspaceID }) ?? preferredWorkspace
+        navigation.selectedWorkspace(in: sessionStore, selectedWorkspaceID: selectedWorkspaceID)
     }
 
     private var voiceWidgetSelection: WorkspaceVoiceWidgetSelection? {
-        guard model.snapshot != nil else { return nil }
+        guard sessionStore.snapshot != nil else { return nil }
         return .init(workspaceName: selectedWorkspace?.name)
     }
 
     private var chats: [RemoteChatListItem] {
         guard let workspaceID = selectedWorkspace?.workspaceID else { return [] }
-        return model.chatList(for: workspaceID)
+        return sessionStore.chatList(for: workspaceID)
     }
 
     private var navigationRows: [RemoteSessionNavigationRow] {
         guard let workspaceID = selectedWorkspace?.workspaceID else { return [] }
-        return model.navigationRows(for: workspaceID, selectedSessionID: selectedSessionID)
+        return sessionStore.navigationRows(for: workspaceID, selectedSessionID: navigation.selectedSessionID)
     }
 
     private var history: RemoteWorkspaceHistory? {
-        selectedWorkspace.flatMap { model.workspaceHistory[$0.workspaceID] }
+        selectedWorkspace.flatMap { sessionStore.workspaceHistory[$0.workspaceID] }
     }
 
     private var selectedChat: RemoteChatListItem? {
-        guard let selectedSessionID else { return nil }
+        guard let selectedSessionID = navigation.selectedSessionID else { return nil }
         return chats.first(where: { $0.id == selectedSessionID })
     }
 
-    private var usesSplitView: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-
     private var visibleSessionID: UUID? {
-        if showingWorkflowLaunch { return nil }
-        if usesSplitView, widthClass == .compact, compactColumn == .sidebar { return nil }
-        return selectedSessionID
+        navigation.visibleSessionID(usesSplitView: usesSplitView, widthClass: widthClass)
+    }
+
+    /// The session whose details the title opens; nil while launching a workflow or with no chat selected.
+    private var detailsSession: SessionRow? {
+        guard !navigation.showingWorkflowLaunch, let selectedSessionID = navigation.selectedSessionID else {
+            return nil
+        }
+        return sessionStore.session(id: selectedSessionID)
+    }
+
+    private var isConnected: Bool {
+        connectionSupervisor.connectionState == .connected
+    }
+
+    /// Single modal `.sheet` binding for the entire shell.
+    /// On iPad, `.workspacePicker` is presented as a popover anchored to `RemoteWorkspaceButton`,
+    /// still backed by the same `navigation.activeSheet` source of truth so modals never compete.
+    private var activeSheetBinding: Binding<RemoteNavigationCoordinator.ActiveSheet?> {
+        Binding(
+            get: {
+                if usesSplitView, navigation.activeSheet == .workspacePicker {
+                    return nil
+                }
+                return navigation.activeSheet
+            },
+            set: { next in
+                if next == nil, usesSplitView, navigation.activeSheet == .workspacePicker {
+                    return
+                }
+                navigation.activeSheet = next
+            }
+        )
+    }
+
+    private var iPadWorkspacePopoverBinding: Binding<Bool> {
+        Binding(
+            get: { usesSplitView && navigation.activeSheet == .workspacePicker },
+            set: { isPresented in
+                if isPresented {
+                    navigation.presentSheet(.workspacePicker, usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                } else if navigation.activeSheet == .workspacePicker {
+                    navigation.activeSheet = nil
+                }
+            }
+        )
     }
 
     var body: some View {
@@ -85,35 +107,30 @@ struct RemoteMobileShell: View {
                 phoneView
             }
         }
-        .sheet(isPresented: $showingChatDetails) { chatDetails(inline: false) }
-        .sheet(isPresented: $showingSettings) {
-            PermissionsView().environmentObject(model)
-        }
-        .sheet(isPresented: $showingConnectionDetails) {
-            RemoteConnectionDetailsView()
-                .environmentObject(model)
-                .presentationDetents([.height(RemoteConnectionDetailsView.compactHeight), .medium])
-        }
-        .sheet(item: $voiceSheet) { sheet in
-            RemoteWorkspaceVoiceView(scope: sheet.scope)
-                .environmentObject(voice)
-                .environmentObject(model)
+        .sheet(item: activeSheetBinding, onDismiss: handleSheetDismissed) { sheet in
+            sheetContent(for: sheet)
         }
         .onAppear {
             synchronizeSelection()
             routePendingSessionIfResolvable()
             routeVoiceLaunch()
         }
-        .onChange(of: model.workspaces) { _, _ in
+        .onChange(of: sessionStore.workspaces) { _, _ in
+            navigation.reconcileWorkflowLaunch(hasSelectedWorkspace: selectedWorkspace != nil)
             synchronizeSelection()
             routePendingSessionIfResolvable()
             routeVoiceLaunch()
         }
-        .onChange(of: model.sessions) { _, _ in
+        .onChange(of: sessionStore.sessions) { _, _ in
+            synchronizeSelection()
+            routePendingSessionIfResolvable()
+        }
+        .onChange(of: sessionStore.provisionalSessionRoutes) { _, _ in
             synchronizeSelection()
             routePendingSessionIfResolvable()
         }
         .onChange(of: selectedWorkspace?.workspaceID, initial: true) { _, workspaceID in
+            navigation.reconcileWorkflowLaunch(hasSelectedWorkspace: workspaceID != nil)
             model.selectHistoryWorkspace(workspaceID)
         }
         .onChange(of: voiceWidgetSelection, initial: true) { _, selection in
@@ -123,49 +140,93 @@ struct RemoteMobileShell: View {
             synchronizeSelection()
             routePendingSessionIfResolvable()
         }
-        .onChange(of: model.pendingSessionID) { _, _ in
+        .onChange(of: history?.phase) { _, _ in
+            synchronizeSelection()
+            routePendingSessionIfResolvable()
+        }
+        .onChange(of: notificationManager.pendingSessionID) { _, _ in
             routePendingSessionIfResolvable()
         }
         .onChange(of: visibleSessionID, initial: true) { _, sessionID in
             model.setVisibleSessionID(sessionID)
         }
         .onChange(of: detailsSession?.id) { _, id in
-            if id == nil {
-                showingChatDetails = false
-                showingInspector = false
-            }
+            navigation.reconcileDetailsSession(id)
         }
-        .onChange(of: widthClass) { _, width in
-            // Keep the conversation in place as the window collapses.
-            if width == .compact { showingInspector = false }
+        .onChange(of: widthClass) { oldWidth, newWidth in
+            navigation.handleHorizontalSizeClassChange(from: oldWidth, to: newWidth)
         }
-        .onChange(of: voice.launchRequestedAt) { _, _ in routeVoiceLaunch() }
-        .onChange(of: model.connectionState) { _, _ in routeVoiceLaunch() }
+        .onChange(of: voice.launchRequestedAt) { _, _ in
+            routeVoiceLaunch()
+        }
+        .onChange(of: connectionSupervisor.connectionState) { _, _ in
+            routePendingSessionIfResolvable()
+            routeVoiceLaunch()
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(for sheet: RemoteNavigationCoordinator.ActiveSheet) -> some View {
+        switch sheet {
+        case .settings:
+            RemoteSettingsView()
+                .environmentObject(model)
+        case .chatDetails:
+            chatDetails(inline: false)
+        case .connectionDetails:
+            RemoteConnectionDetailsView(onReconnect: model.retryConnection)
+        case .workspacePicker:
+            workspacePicker
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        case .voice:
+            RemoteWorkspaceVoiceView(selectedWorkspaceID: selectedWorkspace?.workspaceID)
+                .environmentObject(voice)
+                .environmentObject(model)
+        }
     }
 
     private var splitView: some View {
-        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+        @Bindable var bindableNavigation = navigation
+        return NavigationSplitView(
+            columnVisibility: $bindableNavigation.columns,
+            preferredCompactColumn: $bindableNavigation.compactColumn
+        ) {
             RemoteChatSidebar(
                 workspace: selectedWorkspace,
                 historyPhase: history?.phase,
+                hasMore: history?.hasMore == true,
+                isConnected: isConnected,
                 rows: navigationRows,
-                selection: visibleSessionID,
+                selection: navigation.selectedSessionID,
+                registerSearchShortcut: navigation.activeSheet == nil,
                 onSelect: selectChat,
                 onNewSession: widthClass == .compact ? openWorkflowLaunch : nil,
-                onResumeDraft: showingWorkflowLaunch && widthClass == .regular ? nil : openWorkflowLaunch,
-                onSettings: { showingSettings = true }
+                onResumeDraft: navigation.showingWorkflowLaunch && widthClass == .regular ? nil : openWorkflowLaunch,
+                onRetryHistory: model.retryChatList,
+                onLoadMore: model.loadMoreChatList,
+                onConnectionDetails: {
+                    navigation.presentSheet(.connectionDetails, usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                },
+                onSettings: {
+                    navigation.presentSheet(.settings, usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                }
             ) {
-                RemoteWorkspaceButton(workspace: selectedWorkspace, action: showProjects)
-                    .popover(item: $workspaceChoices) { choices in
-                        workspacePicker(choices)
-                            .frame(idealWidth: 420, idealHeight: 540)
-                            .presentationCompactAdaptation(.sheet)
-                    }
+                RemoteWorkspaceButton(
+                    workspace: selectedWorkspace,
+                    isDisabled: sessionStore.workspaces.isEmpty,
+                    action: showProjects
+                )
+                .popover(isPresented: iPadWorkspacePopoverBinding) {
+                    workspacePicker
+                        .frame(idealWidth: 420, idealHeight: 540)
+                        .presentationCompactAdaptation(.sheet)
+                }
             }
             .navigationSplitViewColumnWidth(min: 270, ideal: 320, max: 420)
         } detail: {
             conversation
-                .inspector(isPresented: $showingInspector) {
+                .inspector(isPresented: $bindableNavigation.showingInspector) {
                     chatDetails(inline: true)
                         .inspectorColumnWidth(min: 280, ideal: 320, max: 410)
                 }
@@ -175,35 +236,62 @@ struct RemoteMobileShell: View {
 
     private var phoneView: some View {
         conversation
-            .disabled(drawerIsOpen)
-            .accessibilityHidden(drawerIsOpen)
+            .disabled(navigation.drawerIsOpen)
+            .accessibilityHidden(navigation.drawerIsOpen)
             .background {
                 RemoteDrawerEdgeGesture(
-                    isEnabled: !drawerIsOpen && workspaceChoices == nil && !showingSettings
-                        && !showingChatDetails && !showingConnectionDetails && voiceSheet == nil,
-                    onDrag: { drawerDragDistance = $0 },
+                    isEnabled: !navigation.drawerIsOpen && navigation.activeSheet == nil,
+                    onDrag: { navigation.drawerDragDistance = $0 },
                     onFinish: { opens in
-                        if !drawerIsOpen { setDrawerOpen(opens) }
+                        if !navigation.drawerIsOpen {
+                            navigation.setDrawerOpen(opens, reduceMotion: reduceMotion)
+                        }
                     }
                 )
             }
-            .overlay { drawerOverlay }
-            .onChange(of: drawerIsOpen) { _, open in
-                drawerFocus = open ? .closeButton : .openButton
+            .overlay {
+                RemoteNavigationDrawerOverlay(
+                    drawerIsOpen: navigation.drawerIsOpen,
+                    drawerDragDistance: navigation.drawerDragDistance,
+                    drawerCloseDragDistance: navigation.drawerCloseDragDistance,
+                    selectedWorkspace: selectedWorkspace,
+                    hasWorkspaces: !sessionStore.workspaces.isEmpty,
+                    historyPhase: history?.phase,
+                    hasMore: history?.hasMore == true,
+                    isConnected: isConnected,
+                    rows: navigationRows,
+                    selectedSessionID: navigation.selectedSessionID,
+                    registerSearchShortcut: navigation.drawerIsOpen && navigation.activeSheet == nil,
+                    onShowProjects: showProjects,
+                    onSelectChat: selectChat,
+                    onNewSession: openWorkflowLaunch,
+                    onRetryHistory: model.retryChatList,
+                    onLoadMore: model.loadMoreChatList,
+                    onConnectionDetails: {
+                        navigation.presentSheet(.connectionDetails, usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                    },
+                    onSettings: {
+                        navigation.presentSheet(.settings, usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                    },
+                    onClose: { navigation.closeDrawer(reduceMotion: reduceMotion) },
+                    onCloseDragChanged: { navigation.drawerCloseDragDistance = $0 },
+                    onCloseDragEnded: { shouldClose in
+                        navigation.setDrawerOpen(!shouldClose, reduceMotion: reduceMotion)
+                    },
+                    drawerFocus: $drawerFocus
+                )
             }
-            .sheet(item: $workspaceChoices) { choices in
-                workspacePicker(choices)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
+            .onChange(of: navigation.drawerIsOpen) { _, open in
+                drawerFocus = open ? .closeButton : .openButton
             }
     }
 
-    private func workspacePicker(_ choices: WorkspaceChoices) -> some View {
+    private var workspacePicker: some View {
         RemoteWorkspacePicker(
-            workspaces: choices.workspaces,
             selectedWorkspaceID: selectedWorkspace?.workspaceID,
             onSelectWorkspace: selectWorkspace
         )
+        .environmentObject(model)
     }
 
     @ViewBuilder
@@ -212,23 +300,26 @@ struct RemoteMobileShell: View {
             RemoteChatDetailsView(
                 session: session,
                 isInlineInspector: inline,
-                onSelectSession: selectSession(id:)
+                onSelectSession: { id, workspaceID in
+                    selectSession(id: id, workspaceID: workspaceID)
+                }
             )
+            .environmentObject(model)
         }
     }
 
     private var conversation: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let error = model.transientError {
+                if let error = connectionSupervisor.transientError {
                     RemoteErrorBanner(message: error)
                         .padding(.horizontal, 12)
                 }
-                if showingWorkflowLaunch, let workspace = selectedWorkspace {
+                if navigation.showingWorkflowLaunch, let workspace = selectedWorkspace {
                     RemoteWorkflowLaunchView(
                         workspace: workspace,
-                        draft: model.composerDrafts.draft(workspaceID: workspace.workspaceID),
-                        onCancel: closeWorkflowLaunch
+                        draft: composerDrafts.draft(workspaceID: workspace.workspaceID),
+                        onCancel: { navigation.closeWorkflowLaunch() }
                     )
                     .id(workspace.workspaceID)
                     .environmentObject(model)
@@ -253,7 +344,11 @@ struct RemoteMobileShell: View {
                         workspaceName: selectedWorkspace?.name,
                         historyPhase: history?.phase,
                         hasChats: !chats.isEmpty,
-                        onShowChats: usesSplitView && widthClass == .regular && columns == .all ? nil : openDrawer,
+                        isConnected: isConnected,
+                        isRecovering: connectionSupervisor.isRecovering,
+                        onShowChats: usesSplitView && widthClass == .regular && navigation.columns == .all
+                            ? nil
+                            : { navigation.openDrawer(usesSplitView: usesSplitView, reduceMotion: reduceMotion) },
                         onRetry: model.retryChatList,
                         onNewSession: openWorkflowLaunch
                     )
@@ -264,7 +359,9 @@ struct RemoteMobileShell: View {
             .toolbar {
                 if !usesSplitView {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: openDrawer) {
+                        Button {
+                            navigation.openDrawer(usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                        } label: {
                             Image(systemName: "line.3.horizontal")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(minWidth: 44, minHeight: 44)
@@ -275,7 +372,14 @@ struct RemoteMobileShell: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    Button(action: openDetails) {
+                    Button {
+                        navigation.openDetails(
+                            hasDetailsSession: detailsSession != nil,
+                            usesSplitView: usesSplitView,
+                            widthClass: widthClass,
+                            reduceMotion: reduceMotion
+                        )
+                    } label: {
                         RemoteNavigationStatusHeader(
                             title: navigationTitle,
                             status: connectionTitle,
@@ -283,24 +387,38 @@ struct RemoteMobileShell: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint(detailsSession == nil ? "Shows connection details" : "Shows chat details and connection")
+                    .accessibilityHint(
+                        detailsSession == nil ? "Shows connection details" : "Shows chat details and connection"
+                    )
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: showVoice) {
-                        Image(systemName: "waveform")
-                            .foregroundStyle(Color.remoteWarmOrange)
+                    Button {
+                        navigation.openVoiceSheet(usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+                    } label: {
+                        RemoteVoiceToolbarIcon(isInCall: voice.isInCall)
                     }
-                    .accessibilityLabel(voice.isInCall ? "Open voice controls" : "Workspace Voice")
+                    .accessibilityLabel(voice.isInCall ? "Workspace Voice, active call" : "Workspace Voice")
+                    .accessibilityHint(voice.isInCall ? "Opens active voice controls" : "Starts Workspace Voice")
                 }
                 if usesSplitView, widthClass == .regular, detailsSession != nil {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: openDetails) {
-                            Label(showingInspector ? "Hide chat details" : "Chat details", systemImage: "sidebar.right")
+                        Button {
+                            navigation.openDetails(
+                                hasDetailsSession: true,
+                                usesSplitView: usesSplitView,
+                                widthClass: widthClass,
+                                reduceMotion: reduceMotion
+                            )
+                        } label: {
+                            Label(
+                                navigation.showingInspector ? "Hide chat details" : "Chat details",
+                                systemImage: "sidebar.right"
+                            )
                         }
                         .keyboardShortcut("i", modifiers: [.command, .control])
                     }
                 }
-                if !showingWorkflowLaunch {
+                if !navigation.showingWorkflowLaunch {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(action: openWorkflowLaunch) {
                             Image(systemName: "square.and.pencil")
@@ -314,326 +432,156 @@ struct RemoteMobileShell: View {
         }
     }
 
-    private func showVoice() {
-        let scope = voice.isInCall ? voice.scope : selectedWorkspace.flatMap(RemoteWorkspaceVoiceController.Scope.init)
-        voiceSheet = VoiceSheet(scope: scope)
-    }
-
-    private func routeVoiceLaunch() {
-        guard model.connectionState == .connected, voice.consumeLaunchRequest() else { return }
-        showVoice()
-        guard !voice.isInCall, let scope = voiceSheet?.scope,
-              model.workspaceVoiceUnavailableReason(for: scope.id) == nil else { return }
-        voice.start(in: scope, model: model)
-    }
-
-    private var drawerOverlay: some View {
-        GeometryReader { geometry in
-            let width = min(geometry.size.width, RemoteDrawerDrag.maximumWidth)
-            let offset = drawerIsOpen ? width : RemoteDrawerDrag.offset(distance: drawerDragDistance ?? 0, width: width)
-            ZStack {
-                if width > 0, drawerIsOpen || drawerDragDistance != nil {
-                    Color.black.opacity(0.28 * (offset / width))
-                        .ignoresSafeArea()
-                        .accessibilityHidden(true)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: closeDrawer)
-                        .transition(.opacity)
-
-                    RemoteNavigationDrawer(
-                        selectedWorkspace: selectedWorkspace,
-                        historyPhase: history?.phase,
-                        rows: navigationRows,
-                        selectedSessionID: visibleSessionID,
-                        onShowProjects: showProjects,
-                        onSelectChat: selectChat,
-                        onNewSession: openWorkflowLaunch,
-                        onSettings: {
-                            closeDrawer()
-                            showingSettings = true
-                        },
-                        onClose: closeDrawer,
-                        drawerFocus: $drawerFocus
-                    )
-                    .environmentObject(model)
-                    .frame(width: width)
-                    .position(x: offset - width / 2, y: geometry.size.height / 2)
-                    .transition(.offset(x: -offset))
-                    .accessibilityHidden(!drawerIsOpen)
-                    .accessibilityAction(.escape, closeDrawer)
-                }
-            }
-        }
-        .allowsHitTesting(drawerIsOpen)
-    }
-
     private var navigationTitle: String {
-        if showingWorkflowLaunch { return "New chat" }
+        if navigation.showingWorkflowLaunch { return "New chat" }
         return selectedChat?.title ?? selectedWorkspace?.name ?? "RepoPrompt Remote"
     }
 
-    private func showProjects() {
-        let workspaces = model.workspaces
-        guard !workspaces.isEmpty else { return }
-        workspaceChoices = WorkspaceChoices(workspaces: workspaces)
-    }
-
-    private func routePendingSessionIfResolvable() {
-        guard let pendingID = model.pendingSessionID,
-              let workspaceID = model.workspaceID(forPendingSessionID: pendingID)
-        else { return }
-        showingWorkflowLaunch = false
-        allowsInitialChatSelection = false
-        selectedWorkspaceID = workspaceID
-        selectedSessionID = pendingID
-        workspaceChoices = nil
-        revealConversation()
-        _ = model.consumePendingSessionID()
-    }
-
-    private func synchronizeSelection() {
-        let workspace = selectedWorkspace ?? preferredWorkspace
-        if let workspace { selectedWorkspaceID = workspace.workspaceID }
-        let availableChats = workspace.map { model.chatList(for: $0.workspaceID) } ?? []
-        selectedSessionID = RemoteSessionNavigationProjection.selectionID(
-            current: selectedSessionID,
-            chatIDs: availableChats.map(\.id),
-            allowsInitialSelection: allowsInitialChatSelection && !drawerIsOpen && !showingWorkflowLaunch
-        )
-        if selectedSessionID != nil { allowsInitialChatSelection = false }
-    }
-
-    private func selectWorkspace(_ workspaceID: String) {
-        if selectedWorkspace?.workspaceID == workspaceID {
-            model.refreshChatList()
-            return
-        }
-        allowsInitialChatSelection = false
-        selectedWorkspaceID = workspaceID
-        showingWorkflowLaunch = false
-        selectedSessionID = nil
-    }
-
-    private func selectChat(_ chat: RemoteChatListItem) {
-        allowsInitialChatSelection = false
-        selectedWorkspaceID = chat.workspaceID
-        selectedSessionID = chat.id
-        showingWorkflowLaunch = false
-        revealConversation()
-    }
-
-    private func selectSession(id: UUID) {
-        guard let chat = chats.first(where: { $0.id == id }) else { return }
-        selectChat(chat)
-    }
-
-    private func openWorkflowLaunch() {
-        guard selectedWorkspace != nil else { return }
-        showingWorkflowLaunch = true
-        revealConversation()
-    }
-
-    private func closeWorkflowLaunch() {
-        showingWorkflowLaunch = false
-    }
-
-    /// The session whose details the title opens; nil while launching a workflow or with no chat selected.
-    private var detailsSession: SessionRow? {
-        guard !showingWorkflowLaunch else { return nil }
-        return model.sessions.first(where: { $0.id == selectedSessionID })
-    }
-
-    private func openDetails() {
-        if detailsSession == nil {
-            showingConnectionDetails = true
-        } else if usesSplitView && widthClass == .regular {
-            showingInspector.toggle()
-        } else {
-            showingChatDetails = true
-        }
-    }
-
-    private func openDrawer() {
-        if usesSplitView {
-            columns = .all
-            compactColumn = .sidebar
-        } else {
-            setDrawerOpen(true)
-        }
-    }
-
-    private func revealConversation() {
-        if usesSplitView {
-            compactColumn = .detail
-        } else {
-            closeDrawer()
-        }
-    }
-
-    private func closeDrawer() { setDrawerOpen(false) }
-
-    private func setDrawerOpen(_ open: Bool) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-            drawerIsOpen = open
-            drawerDragDistance = nil
-        }
-    }
-
     private var connectionTitle: String {
-        model.pairingProgress ?? model.connectionStatusLabel
+        pairingCoordinator.pairingProgress ?? connectionSupervisor.connectionStatusLabel
     }
 
     private var connectionColor: Color {
-        if model.connectionState == .connected { return .green }
-        if model.isRecovering { return .yellow }
-        return .red
+        RemoteConnectionStatusStyle.color(
+            connectionState: connectionSupervisor.connectionState,
+            isRecovering: connectionSupervisor.isRecovering
+        )
     }
 
+    private func showProjects() {
+        guard !sessionStore.workspaces.isEmpty else { return }
+        navigation.presentSheet(.workspacePicker, usesSplitView: usesSplitView, reduceMotion: reduceMotion)
+    }
+
+    private func handleSheetDismissed() {
+        navigation.completePendingPresentationAfterDismiss(
+            connectionState: connectionSupervisor.connectionState,
+            voice: voice,
+            model: model,
+            selectedWorkspace: selectedWorkspace
+        )
+    }
+
+    private func routeVoiceLaunch() {
+        navigation.routeVoiceLaunch(
+            connectionState: connectionSupervisor.connectionState,
+            voice: voice,
+            model: model,
+            selectedWorkspace: selectedWorkspace,
+            usesSplitView: usesSplitView,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private func routePendingSessionIfResolvable() {
+        var workspaceID = selectedWorkspaceID
+        navigation.routePendingSessionIfResolvable(
+            connectionState: connectionSupervisor.connectionState,
+            sessionStore: sessionStore,
+            notificationManager: notificationManager,
+            selectedWorkspaceID: &workspaceID,
+            usesSplitView: usesSplitView,
+            reduceMotion: reduceMotion
+        )
+        if selectedWorkspaceID != workspaceID {
+            selectedWorkspaceID = workspaceID
+        }
+    }
+
+    private func synchronizeSelection() {
+        var workspaceID = selectedWorkspaceID
+        navigation.synchronizeSelection(
+            connectionState: connectionSupervisor.connectionState,
+            sessionStore: sessionStore,
+            notificationManager: notificationManager,
+            selectedWorkspaceID: &workspaceID
+        )
+        if selectedWorkspaceID != workspaceID {
+            selectedWorkspaceID = workspaceID
+        }
+    }
+
+    private func selectWorkspace(_ workspaceID: String) {
+        var currentID = selectedWorkspaceID
+        navigation.selectWorkspace(
+            workspaceID,
+            currentWorkspaceID: selectedWorkspace?.workspaceID,
+            selectedWorkspaceID: &currentID,
+            onRefreshCurrent: model.refreshChatList
+        )
+        if selectedWorkspaceID != currentID {
+            selectedWorkspaceID = currentID
+        }
+    }
+
+    private func selectChat(_ chat: RemoteChatListItem) {
+        var currentID = selectedWorkspaceID
+        navigation.selectChat(
+            chat,
+            selectedWorkspaceID: &currentID,
+            usesSplitView: usesSplitView,
+            reduceMotion: reduceMotion
+        )
+        if selectedWorkspaceID != currentID {
+            selectedWorkspaceID = currentID
+        }
+    }
+
+    private func selectSession(id: UUID, workspaceID: String?) {
+        var currentID = selectedWorkspaceID
+        navigation.selectSession(
+            id: id,
+            preferredWorkspaceID: workspaceID,
+            sessionStore: sessionStore,
+            selectedWorkspaceID: &currentID,
+            usesSplitView: usesSplitView,
+            reduceMotion: reduceMotion
+        )
+        if selectedWorkspaceID != currentID {
+            selectedWorkspaceID = currentID
+        }
+    }
+
+    private func openWorkflowLaunch() {
+        navigation.openWorkflowLaunch(
+            hasSelectedWorkspace: selectedWorkspace != nil,
+            usesSplitView: usesSplitView,
+            reduceMotion: reduceMotion
+        )
+    }
 }
 
-/// Navigation bar title with the connection state as a status line beneath it.
-struct RemoteNavigationStatusHeader: View {
-    let title: String
-    let status: String
-    let color: Color
+private struct RemoteVoiceToolbarIcon: View {
+    let isInCall: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPulsing = false
 
     var body: some View {
-        VStack(spacing: 1) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            HStack(spacing: 5) {
+        if isInCall {
+            HStack(spacing: 4) {
                 Circle()
-                    .fill(color)
-                    .frame(width: 6, height: 6)
-                Text(status)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
+                    .fill(Color.remoteSuccess)
+                    .frame(width: 7, height: 7)
+                    .opacity(reduceMotion ? 1 : (isPulsing ? 0.35 : 1))
+                Image(systemName: "waveform")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
             }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(status)
-    }
-}
-
-enum RemoteDrawerDrag {
-    static let maximumWidth: CGFloat = 350
-    static let activationWidth: CGFloat = 72
-
-    static func offset(distance: CGFloat, width: CGFloat) -> CGFloat {
-        min(max(distance, 0), width)
-    }
-
-    static func shouldOpen(distance: CGFloat, verticalDistance: CGFloat, velocity: CGFloat, width: CGFloat) -> Bool {
-        guard width > 0, distance >= 12, distance > abs(verticalDistance) else { return false }
-        let projectedDistance = distance + velocity * 0.12
-        return projectedDistance >= min(width * 0.22, 64)
-    }
-}
-
-/// Observe a pan from the leading part of the content without covering it with a hit target.
-private struct RemoteDrawerEdgeGesture: UIViewRepresentable {
-    let isEnabled: Bool
-    let onDrag: (CGFloat) -> Void
-    let onFinish: (Bool) -> Void
-
-    func makeUIView(context: Context) -> EdgeGestureView {
-        let view = EdgeGestureView()
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: EdgeGestureView, context: Context) {
-        view.onDrag = onDrag
-        view.onFinish = onFinish
-        view.pan.isEnabled = isEnabled
-    }
-
-    static func dismantleUIView(_ view: EdgeGestureView, coordinator: ()) {
-        view.detach()
-    }
-
-    final class EdgeGestureView: UIView, UIGestureRecognizerDelegate {
-        var onDrag: ((CGFloat) -> Void)?
-        var onFinish: ((Bool) -> Void)?
-        lazy var pan: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-            recognizer.maximumNumberOfTouches = 1
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            detach()
-            guard window != nil else { return }
-            var responder = next
-            while let candidate = responder {
-                if let controller = candidate as? UIViewController {
-                    controller.viewIfLoaded?.addGestureRecognizer(pan)
-                    return
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.remoteWarmOrange, in: Capsule())
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    isPulsing = true
                 }
-                responder = candidate.next
             }
-        }
-
-        func detach() {
-            pan.view?.removeGestureRecognizer(pan)
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            let point = touch.location(in: self)
-            guard bounds.contains(point), point.x < RemoteDrawerDrag.activationWidth else { return false }
-            var hitView = touch.view
-            while let view = hitView, view !== gestureRecognizer.view {
-                if view is UITextField || (view as? UITextView)?.isEditable == true { return false }
-                if let scrollView = view as? UIScrollView, scrollsHorizontally(scrollView) { return false }
-                hitView = view.superview
+            .onDisappear {
+                isPulsing = false
             }
-            return true
-        }
-
-        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            let translation = pan.translation(in: pan.view)
-            return translation.x > abs(translation.y)
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            // Let the drawer claim a rightward pull before the transcript claims a vertical scroll.
-            guard let scrollView = otherGestureRecognizer.view as? UIScrollView else { return false }
-            return otherGestureRecognizer === scrollView.panGestureRecognizer && !scrollsHorizontally(scrollView)
-        }
-
-        private func scrollsHorizontally(_ scrollView: UIScrollView) -> Bool {
-            let inset = scrollView.adjustedContentInset
-            return scrollView.isScrollEnabled && (scrollView.alwaysBounceHorizontal
-                || scrollView.contentSize.width + inset.left + inset.right > scrollView.bounds.width + 1)
-        }
-
-        @objc private func handlePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-            let translation = recognizer.translation(in: recognizer.view)
-            switch recognizer.state {
-            case .began, .changed:
-                onDrag?(translation.x)
-            case .ended:
-                onFinish?(RemoteDrawerDrag.shouldOpen(
-                    distance: translation.x,
-                    verticalDistance: translation.y,
-                    velocity: recognizer.velocity(in: recognizer.view).x,
-                    width: min(bounds.width, RemoteDrawerDrag.maximumWidth)
-                ))
-            case .cancelled, .failed:
-                onFinish?(false)
-            default:
-                break
-            }
+        } else {
+            Image(systemName: "waveform")
+                .foregroundStyle(Color.remoteWarmOrange)
         }
     }
 }
@@ -657,21 +605,30 @@ private struct MobileProjectEmptyView: View {
     let workspaceName: String?
     let historyPhase: RemoteWorkspaceHistory.Phase?
     let hasChats: Bool
+    let isConnected: Bool
+    let isRecovering: Bool
     let onShowChats: (() -> Void)?
     let onRetry: () -> Void
     let onNewSession: () -> Void
 
     var body: some View {
-        if !hasChats, workspaceName != nil, historyPhase == nil || historyPhase == .loading {
+        if isConnected, !hasChats, workspaceName != nil, historyPhase == nil || historyPhase == .loading {
             ProgressView("Loading saved chats…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView {
-                Label(workspaceName ?? "No project selected", systemImage: "bubble.left.and.bubble.right")
+                Label(
+                    workspaceName ?? "No project selected",
+                    systemImage: isConnected ? "bubble.left.and.bubble.right" : "wifi.slash"
+                )
             } description: {
                 Text(description)
             } actions: {
-                if hasChats, let onShowChats {
+                if !isConnected {
+                    if !isRecovering {
+                        Button("Reconnect", action: onRetry).buttonStyle(.borderedProminent)
+                    }
+                } else if hasChats, let onShowChats {
                     Button("Show chats", action: onShowChats).buttonStyle(.borderedProminent)
                 } else if historyPhase == .failed {
                     Button("Retry", action: onRetry).buttonStyle(.borderedProminent)
@@ -683,6 +640,11 @@ private struct MobileProjectEmptyView: View {
     }
 
     private var description: String {
+        if !isConnected {
+            return isRecovering
+                ? "Reconnecting to your Mac to load saved chats…"
+                : "Offline. Reconnect to your Mac to load saved chats."
+        }
         guard workspaceName != nil else { return "Open a project on your Mac to start a session." }
         if hasChats {
             return onShowChats == nil ? "Choose a chat from the sidebar or start a new session." : "Choose a chat to continue."
@@ -692,348 +654,5 @@ private struct MobileProjectEmptyView: View {
         case .limited?: return "Update RepoPrompt on the Mac to see all saved chats."
         default: return "There are no saved chats in this project yet."
         }
-    }
-}
-
-private enum RemoteDrawerFocus: Hashable {
-    case openButton
-    case closeButton
-}
-
-private struct RemoteNavigationDrawer: View {
-    let selectedWorkspace: RemoteWorkspaceSummary?
-    let historyPhase: RemoteWorkspaceHistory.Phase?
-    let rows: [RemoteSessionNavigationRow]
-    let selectedSessionID: UUID?
-    let onShowProjects: () -> Void
-    let onSelectChat: (RemoteChatListItem) -> Void
-    let onNewSession: () -> Void
-    let onSettings: () -> Void
-    let onClose: () -> Void
-    let drawerFocus: AccessibilityFocusState<RemoteDrawerFocus?>.Binding
-    @State private var search = ""
-    @FocusState private var searchFocused: Bool
-
-    var body: some View {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = query.isEmpty ? rows : rows.filter { $0.matches(query) }
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Workspace")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .tracking(1.2)
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.bold))
-                        .frame(width: 32, height: 32)
-                }
-                .accessibilityLabel("Close navigation")
-                .accessibilityFocused(drawerFocus, equals: .closeButton)
-            }
-            .padding(.horizontal, 4)
-
-            if !searchFocused {
-                RemoteWorkspaceButton(workspace: selectedWorkspace, action: onShowProjects)
-            }
-
-            HStack(spacing: 6) {
-                RemoteSearchField(
-                    title: "Search chats", text: $search, focus: $searchFocused,
-                    singleMatch: !query.isEmpty && matches.count == 1
-                ) {
-                    searchFocused = false
-                    if !query.isEmpty, matches.count == 1, let match = matches.first {
-                        onSelectChat(match.item)
-                    }
-                }
-
-                Button(action: onNewSession) {
-                    Image(systemName: "plus")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("New session")
-                .disabled(selectedWorkspace == nil)
-            }
-            .padding(.bottom, 2)
-
-            ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 0) {
-                    if query.isEmpty, let workspace = selectedWorkspace {
-                        RemoteNewChatDraftButton(workspaceID: workspace.workspaceID, action: onNewSession)
-                            .padding(.horizontal, 5)
-                    }
-                    ForEach(matches) { row in
-                        Button { onSelectChat(row.item) } label: {
-                            MobileSessionDrawerRow(row: row, isSelected: selectedSessionID == row.id)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if matches.isEmpty, !query.isEmpty {
-                        Text("No matches").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    RemoteHistoryFooter(phase: historyPhase, hasWorkspace: selectedWorkspace != nil, isEmpty: rows.isEmpty)
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .id(selectedWorkspace?.workspaceID)
-            .onChange(of: selectedWorkspace?.workspaceID) { _, _ in search = "" }
-
-            if !searchFocused {
-                Spacer(minLength: 0)
-                RemoteNavigationFooter(onSettings: onSettings)
-            }
-        }
-        .padding(.top, 4)
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
-        .shadow(color: .black.opacity(0.18), radius: 24, x: 10, y: 0)
-    }
-}
-
-struct RemoteConnectionDetailsView: View {
-    static let compactHeight: CGFloat = 190
-
-    @EnvironmentObject private var model: RemoteAppModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 12)
-                Button("Done") { dismiss() }
-            }
-            LabeledContent("Status", value: model.connectionStatusLabel)
-            if let lastSyncAt = model.lastSyncAt {
-                LabeledContent("Last sync") {
-                    Text(lastSyncAt, format: .dateTime.month().day().hour().minute())
-                }
-            }
-            if model.connectionState != .connected, !model.isRecovering {
-                Button("Reconnect", action: model.retryConnection)
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .font(.footnote)
-        .padding(10)
-        .frame(idealWidth: 300)
-    }
-}
-
-private struct RemoteWorkspacePicker: View {
-    private struct Row: Identifiable {
-        let workspace: RemoteWorkspaceSummary
-        let isAvailable: Bool
-        let repositorySummary: String?
-
-        var id: String { workspace.workspaceID }
-        var isOpen: Bool { isAvailable && workspace.isOpen }
-    }
-
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var model: RemoteAppModel
-    @State private var searchText = ""
-    @FocusState private var projectSearchFocused: Bool
-    @State private var errorMessage: String?
-    let workspaces: [RemoteWorkspaceSummary]
-    let selectedWorkspaceID: String?
-    let onSelectWorkspace: (String) -> Void
-
-    var body: some View {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = matchingRows(for: query)
-        let openRows = rows.filter(\.isOpen)
-        let otherRows = rows.filter { !$0.isOpen }
-        return NavigationStack {
-            List {
-                if !openRows.isEmpty {
-                    Section("Open") {
-                        ForEach(openRows, content: workspacePickerRow)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 10))
-                    }
-                }
-                if !otherRows.isEmpty {
-                    Section("Other Projects") {
-                        ForEach(otherRows, content: workspacePickerRow)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 10))
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .remoteCompactList()
-            .navigationTitle("Projects")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                RemoteSearchField(title: "Search projects", text: $searchText, focus: $projectSearchFocused) {
-                    projectSearchFocused = false
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(.background)
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .overlay {
-                if rows.isEmpty {
-                    if query.isEmpty {
-                        Label("No projects", systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        Text("No matches").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(7)
-                        .background(.background)
-                }
-            }
-        }
-    }
-
-    private func matchingRows(for query: String) -> [Row] {
-        let workspacesByID = Dictionary(
-            model.workspaces.map { ($0.workspaceID, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let resolvedWorkspaces = workspaces.map { workspacesByID[$0.workspaceID] ?? $0 }
-        let nameCounts = resolvedWorkspaces.reduce(into: [String: Int]()) { counts, workspace in
-            counts[workspace.name, default: 0] += 1
-        }
-        return resolvedWorkspaces.compactMap { workspace in
-            let matchesName = query.isEmpty || workspace.name.localizedStandardContains(query)
-            let matchesRepository = !matchesName && workspace.repositoryRootSummary?.localizedStandardContains(query) == true
-            guard matchesName || matchesRepository else { return nil }
-
-            let showsRepository = matchesRepository || nameCounts[workspace.name, default: 0] > 1
-            let repositorySummary = showsRepository ? workspace.repositoryRootSummary.flatMap { summary in
-                summary.isEmpty || summary == workspace.name ? nil : summary
-            } : nil
-            return Row(
-                workspace: workspace,
-                isAvailable: workspacesByID[workspace.workspaceID] != nil,
-                repositorySummary: repositorySummary
-            )
-        }
-    }
-
-    private func workspacePickerRow(_ row: Row) -> some View {
-        let workspace = row.workspace
-        let isSelected = workspace.workspaceID == selectedWorkspaceID
-        let workspaceID = UUID(uuidString: workspace.workspaceID)
-        let pending = model.pendingWorkspacePresentation.flatMap { $0.workspaceID == workspaceID ? $0 : nil }
-        let status = if let pending {
-            pending.isOpen ? "Opening on Mac…" : "Closing on Mac…"
-        } else if !row.isAvailable {
-            "Unavailable"
-        } else {
-            workspace.isOpen ? "Open on Mac" : "Closed on Mac"
-        }
-
-        return HStack(spacing: 8) {
-            Button {
-                dismiss()
-                onSelectWorkspace(workspace.workspaceID)
-            } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(workspace.name)
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let repositorySummary = row.repositorySummary {
-                            Text(repositorySummary)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        if pending != nil || !row.isAvailable {
-                            Text(status)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .layoutPriority(1)
-            .disabled(!row.isAvailable)
-            .accessibilityLabel(workspace.name)
-            .accessibilityValue([row.repositorySummary, status].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            if row.isAvailable, workspace.supportsPresentationControl == true, let workspaceID {
-                Toggle("Open \(workspace.name) on Mac", isOn: Binding(
-                    get: { pending?.isOpen ?? workspace.isOpen },
-                    set: { isOpen in
-                        guard isOpen != workspace.isOpen else { return }
-                        errorMessage = nil
-                        let request = RemoteWorkspacePresentation(workspaceID: workspaceID, isOpen: isOpen)
-                        Task {
-                            do {
-                                try await model.setWorkspacePresentation(request)
-                            } catch is CancellationError {
-                            } catch {
-                                errorMessage = error.localizedDescription
-                            }
-                        }
-                    }
-                ))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .tint(.green)
-                .fixedSize()
-                .disabled(!model.canControlChat || model.pendingWorkspacePresentation != nil)
-            }
-        }
-    }
-}
-
-private struct MobileSessionDrawerRow: View {
-    let row: RemoteSessionNavigationRow
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            RemoteSessionStatusPlate(row: row)
-            Text(row.item.title)
-                .font(.footnote.weight(isSelected ? .semibold : .medium))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            RemoteDraftIndicator(item: row.item)
-        }
-        .padding(.leading, CGFloat(min(row.depth, 5)) * 8)
-        .padding(.horizontal, 5)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .background(isSelected ? Color.remoteWarmOrange.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

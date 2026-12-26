@@ -205,16 +205,27 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
                 status = try await model.workspaceVoice(.init(action: .status, callID: callID, workspaceID: scope.id))
                 lastContact = clock.now
             } catch {
-                if !isTransient(error) || clock.now - lastContact >= .seconds(15) { throw error }
+                if !Self.isTransient(error) || clock.now - lastContact >= .seconds(15) { throw error }
             }
         }
     }
 
-    private func isTransient(_ error: Error) -> Bool {
-        if error is URLError || error is RemoteWorkspaceVoiceConnectionError { return true }
+    static func isTransient(_ error: Error) -> Bool {
+        if error is URLError || error is TransportError { return true }
+        if let voiceError = error as? RemoteWorkspaceVoiceConnectionError {
+            switch voiceError {
+            case .macUnavailable:
+                return true
+            case .microphoneDenied, .peerUnavailable, .timedOut, .endedByMac:
+                return false
+            }
+        }
         if let gatewayError = error as? RemoteGatewayError,
-           case let .requestRejected(response) = gatewayError { return response.retryable == true }
-        return error is RemoteIrohTransportError
+           case let .requestRejected(response) = gatewayError
+        {
+            return response.retryable == true
+        }
+        return false
     }
 }
 

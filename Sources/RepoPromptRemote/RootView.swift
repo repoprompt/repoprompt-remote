@@ -1,19 +1,27 @@
 import SwiftUI
 
 struct RootView: View {
+    @Environment(RemotePairingCoordinator.self) private var pairingCoordinator
     @EnvironmentObject private var model: RemoteAppModel
+
+    private var showingPairingBinding: Binding<Bool> {
+        Binding(
+            get: { pairingCoordinator.showingPairing },
+            set: { model.showingPairing = $0 }
+        )
+    }
 
     var body: some View {
         Group {
-            if model.isPaired {
-                RemoteTabView()
+            if pairingCoordinator.isPaired {
+                RemoteMobileShell()
             } else {
                 PairingView()
             }
         }
         .font(.footnote)
         .tint(Color.remoteWarmOrange)
-        .sheet(isPresented: $model.showingPairing, onDismiss: {
+        .sheet(isPresented: showingPairingBinding, onDismiss: {
             model.cancelPairing()
         }) {
             PairingScannerScreen()
@@ -23,6 +31,8 @@ struct RootView: View {
 }
 
 struct PairingView: View {
+    @Environment(RemotePairingCoordinator.self) private var pairingCoordinator
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
     @EnvironmentObject private var model: RemoteAppModel
     @State private var showingResetConfirmation = false
 
@@ -49,7 +59,7 @@ struct PairingView: View {
             }
             .confirmationDialog("Reset pairing on this device?", isPresented: $showingResetConfirmation) {
                 Button("Reset local pairing", role: .destructive) {
-                    if model.pairingStorageUnavailable {
+                    if pairingCoordinator.pairingStorageUnavailable {
                         model.resetPairingStorage()
                     } else {
                         model.resetPendingConfirmation()
@@ -91,34 +101,39 @@ struct PairingView: View {
             .padding(9)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
 
-            if let issue = model.connectionIssue {
+            if let issue = connectionSupervisor.connectionIssue {
                 RemoteErrorBanner(message: issue)
             }
 
-            if model.pairingStorageUnavailable {
+            if pairingCoordinator.pairingStorageUnavailable {
                 Button("Retry Keychain") { model.retryConnection() }
                     .buttonStyle(.borderedProminent)
+                    .frame(minHeight: 44)
                 Button("Reset local pairing", role: .destructive) { showingResetConfirmation = true }
-            } else if model.hasPendingPairing {
+                    .frame(minHeight: 44)
+            } else if pairingCoordinator.hasPendingPairing {
                 VStack(spacing: 6) {
-                    if let progress = model.pairingProgress {
+                    if let progress = pairingCoordinator.pairingProgress {
                         ProgressView(progress)
-                    } else if model.isRecovering {
+                    } else if connectionSupervisor.isRecovering {
                         ProgressView("Retrying pairing…")
                     }
-                    if model.connectionIssue != nil {
+                    if connectionSupervisor.connectionIssue != nil {
                         Button("Retry pairing") { model.retryConnection() }
                             .buttonStyle(.borderedProminent)
+                            .frame(minHeight: 44)
                     }
-                    if model.canCancelPendingPairing {
+                    if pairingCoordinator.canCancelPendingPairing {
                         Button("Scan another code") {
                             model.cancelPendingPairing()
                             model.beginPairing()
                         }
-                    } else if model.connectionIssue != nil, model.canResetPendingConfirmation {
+                        .frame(minHeight: 44)
+                    } else if pairingCoordinator.canResetPendingConfirmation {
                         Button("Reset local pairing", role: .destructive) {
                             showingResetConfirmation = true
                         }
+                        .frame(minHeight: 44)
                     }
                 }
             } else {
@@ -126,7 +141,7 @@ struct PairingView: View {
                     model.beginPairing()
                 } label: {
                     Label("Pair with Mac", systemImage: "qrcode.viewfinder")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
@@ -156,6 +171,8 @@ private struct PairingStep: View {
 }
 
 private struct PairingScannerScreen: View {
+    @Environment(RemotePairingCoordinator.self) private var pairingCoordinator
+    @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
     @EnvironmentObject private var model: RemoteAppModel
     @Environment(\.dismiss) private var dismiss
 #if DEBUG
@@ -169,7 +186,7 @@ private struct PairingScannerScreen: View {
                     onCode: { model.handleQRCode($0) },
                     onFailure: { model.presentError($0) }
                 )
-                .id(model.scannerGeneration)
+                .id(pairingCoordinator.scannerGeneration)
                 .ignoresSafeArea()
 
                 VStack(spacing: 5) {
@@ -199,7 +216,7 @@ private struct PairingScannerScreen: View {
                 .background(.ultraThinMaterial)
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let error = model.transientError {
+                if let error = connectionSupervisor.transientError {
                     RemoteErrorBanner(message: error)
                         .padding(.top, 5)
                         .padding(.horizontal, 12)

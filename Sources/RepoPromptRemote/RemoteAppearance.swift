@@ -77,6 +77,7 @@ extension View {
 extension Color {
     static let remoteWarmOrange = Color(uiColor: .remoteAdaptive(light: 0xA1420D, dark: 0xFF9A57))
     static let remoteOrangeFill = Color(red: 1, green: 0.60, blue: 0.34)
+    static let remoteWarning = Color(uiColor: .remoteAdaptive(light: 0xB85C00, dark: 0xFFCC4D))
     static let remoteFailure = Color(uiColor: .remoteAdaptive(light: 0xA82524, dark: 0xFF7776))
     static let remoteSuccess = Color(uiColor: .remoteAdaptive(light: 0x176838, dark: 0x72D997))
     static let remoteChatBackground = Color(uiColor: .systemBackground)
@@ -99,45 +100,93 @@ extension UIColor {
     }
 }
 
+struct RemoteErrorBanner: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color.remoteFailure)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .shadow(radius: 4, y: 2)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+private struct ConditionalCommandFShortcut: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.keyboardShortcut("f", modifiers: .command)
+        } else {
+            content
+        }
+    }
+}
+
 /// A shared search field keeps text, icons and hit areas consistent in narrow panes.
 struct RemoteSearchField: View {
     let title: String
     @Binding var text: String
     let focus: FocusState<Bool>.Binding
     var singleMatch = false
+    var registerKeyboardShortcut = true
     var onSubmit: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button { focus.wrappedValue = true } label: {
-                Image(systemName: "magnifyingglass")
-                    .frame(width: 32, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Focus \(title.lowercased())")
-            .keyboardShortcut("f", modifiers: .command)
-            TextField(title, text: $text)
-                .focused(focus)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(singleMatch ? .go : .search)
-                .onSubmit(onSubmit)
-                .accessibilityLabel(title)
-                .foregroundStyle(.primary)
-            if !text.isEmpty {
-                Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .frame(width: 36, height: 36)
+        HStack(spacing: 6) {
+            HStack(spacing: 0) {
+                Button { focus.wrappedValue = true } label: {
+                    Image(systemName: "magnifyingglass")
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel("Focus \(title.lowercased())")
+                .modifier(ConditionalCommandFShortcut(isEnabled: registerKeyboardShortcut))
+
+                TextField(title, text: $text)
+                    .focused(focus)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(singleMatch ? .go : .search)
+                    .onSubmit(onSubmit)
+                    .accessibilityLabel(title)
+                    .foregroundStyle(.primary)
+                    .frame(minHeight: 44)
+
+                if !text.isEmpty {
+                    Button { text = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 44)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+
+            if focus.wrappedValue {
+                Button("Cancel") {
+                    text = ""
+                    focus.wrappedValue = false
+                }
+                .buttonStyle(.plain)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Color.remoteWarmOrange)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Cancel search")
             }
         }
-        .buttonStyle(.plain)
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .frame(minHeight: 36)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -145,7 +194,7 @@ extension View {
     func remoteCompactList() -> some View {
         self.font(.footnote)
             .controlSize(.small)
-            .environment(\.defaultMinListRowHeight, 36)
+            .environment(\.defaultMinListRowHeight, 44)
             .environment(\.defaultMinListHeaderHeight, 20)
             .listSectionSpacing(6)
             .contentMargins(.vertical, 4, for: .scrollContent)

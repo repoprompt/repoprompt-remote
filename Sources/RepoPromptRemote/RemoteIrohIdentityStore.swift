@@ -55,6 +55,12 @@ final class RemoteIrohIdentityStore {
         try deleteStored()
     }
 
+    func load() throws -> RemoteIrohIdentity? {
+        let stored = try read()
+        guard let stored, stored.count == Self.byteCount else { return nil }
+        return RemoteIrohIdentity(secret: stored, origin: .loaded)
+    }
+
     func loadOrCreate() throws -> RemoteIrohIdentity {
         let stored = try read()
         if let stored, stored.count == Self.byteCount {

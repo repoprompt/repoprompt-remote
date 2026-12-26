@@ -136,13 +136,27 @@ struct PairingScannerView: UIViewControllerRepresentable {
         return controller
     }
 
-    func updateUIViewController(_ uiViewController: ScannerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: ScannerViewController, context: Context) {
+        context.coordinator.update(onCode: onCode)
+        uiViewController.onFailure = onFailure
+    }
 
     final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
-        private let onCode: (String) -> Void
-        private var didScan = false
+        private var onCode: (String) -> Void
+        private var isCoolingDown = false
+        private var lastScannedValue: String?
+        private var lastScannedAt: ContinuousClock.Instant?
+        private var cooldownTask: Task<Void, Never>?
 
         init(onCode: @escaping (String) -> Void) {
+            self.onCode = onCode
+        }
+
+        deinit {
+            cooldownTask?.cancel()
+        }
+
+        func update(onCode: @escaping (String) -> Void) {
             self.onCode = onCode
         }
 
@@ -151,12 +165,27 @@ struct PairingScannerView: UIViewControllerRepresentable {
             didOutput metadataObjects: [AVMetadataObject],
             from connection: AVCaptureConnection
         ) {
-            guard !didScan,
+            guard !isCoolingDown,
                   let metadata = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
                   let value = metadata.stringValue
             else { return }
-            didScan = true
+            let now = ContinuousClock.now
+            if value == lastScannedValue,
+               let lastScannedAt,
+               lastScannedAt.duration(to: now) < .seconds(2)
+            {
+                return
+            }
+            lastScannedValue = value
+            lastScannedAt = now
+            isCoolingDown = true
             onCode(value)
+            cooldownTask?.cancel()
+            cooldownTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(750))
+                guard !Task.isCancelled else { return }
+                self?.isCoolingDown = false
+            }
         }
     }
 }
@@ -171,9 +200,15 @@ final class ScannerViewController: UIViewController {
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservation: NSKeyValueObservation?
     private var isCaptureConfigured = false
+    private var isConfiguringCapture = false
     private var isRequestingAuthorization = false
     private var isVisible = false
+    private var shouldRunSession = false
     private var didReportFailure = false
+
+    deinit {
+        rotationObservation?.invalidate()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -183,13 +218,17 @@ final class ScannerViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        sessionQueue.async { [weak self] in
+            self?.shouldRunSession = true
+        }
         prepareCapture()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         isVisible = false
-        sessionQueue.async { [session] in
+        sessionQueue.async { [weak self, session] in
+            self?.shouldRunSession = false
             if session.isRunning {
                 session.stopRunning()
             }
@@ -229,78 +268,103 @@ final class ScannerViewController: UIViewController {
     }
 
     private func configureCaptureIfNeeded() {
-        guard !isCaptureConfigured else {
+        if isCaptureConfigured {
             startCaptureIfVisible()
             return
         }
+        guard !isConfiguringCapture else { return }
+        isConfiguringCapture = true
+        let metadataDelegate = delegate
 
-        guard let device = AVCaptureDevice.default(for: .video) else {
-            reportUnavailableCamera()
-            return
-        }
+        sessionQueue.async { [weak self, session] in
+            guard let self else { return }
 
-        let input: AVCaptureDeviceInput
-        do {
-            input = try AVCaptureDeviceInput(device: device)
-        } catch {
-            reportFailure("The camera could not be opened. Check camera access in Settings and try again.")
-            return
-        }
+            guard let device = AVCaptureDevice.default(for: .video) else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.isConfiguringCapture = false
+                    self?.reportUnavailableCamera()
+                }
+                return
+            }
 
-        session.beginConfiguration()
+            let input: AVCaptureDeviceInput
+            do {
+                input = try AVCaptureDeviceInput(device: device)
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    self?.isConfiguringCapture = false
+                    self?.reportFailure("The camera could not be opened. Check camera access in Settings and try again.")
+                }
+                return
+            }
 
-        guard session.canAddInput(input) else {
+            session.beginConfiguration()
+
+            guard session.canAddInput(input) else {
+                session.commitConfiguration()
+                DispatchQueue.main.async { [weak self] in
+                    self?.isConfiguringCapture = false
+                    self?.reportFailure("The camera could not be configured for pairing.")
+                }
+                return
+            }
+            session.addInput(input)
+
+            let output = AVCaptureMetadataOutput()
+            guard session.canAddOutput(output) else {
+                session.removeInput(input)
+                session.commitConfiguration()
+                DispatchQueue.main.async { [weak self] in
+                    self?.isConfiguringCapture = false
+                    self?.reportFailure("QR scanning is unavailable on this device.")
+                }
+                return
+            }
+            session.addOutput(output)
+            guard output.availableMetadataObjectTypes.contains(.qr) else {
+                session.removeOutput(output)
+                session.removeInput(input)
+                session.commitConfiguration()
+                DispatchQueue.main.async { [weak self] in
+                    self?.isConfiguringCapture = false
+                    self?.reportFailure("QR scanning is unavailable on this device.")
+                }
+                return
+            }
+            output.setMetadataObjectsDelegate(metadataDelegate, queue: .main)
+            output.metadataObjectTypes = [.qr]
             session.commitConfiguration()
-            reportFailure("The camera could not be configured for pairing.")
-            return
-        }
-        session.addInput(input)
 
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else {
-            session.removeInput(input)
-            session.commitConfiguration()
-            reportFailure("QR scanning is unavailable on this device.")
-            return
-        }
-        session.addOutput(output)
-        guard output.availableMetadataObjectTypes.contains(.qr) else {
-            session.removeOutput(output)
-            session.removeInput(input)
-            session.commitConfiguration()
-            reportFailure("QR scanning is unavailable on this device.")
-            return
-        }
-        output.setMetadataObjectsDelegate(delegate, queue: .main)
-        output.metadataObjectTypes = [.qr]
-        session.commitConfiguration()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isConfiguringCapture = false
+                let preview = AVCaptureVideoPreviewLayer(session: self.session)
+                preview.videoGravity = .resizeAspectFill
+                preview.frame = self.view.bounds
+                self.view.layer.addSublayer(preview)
+                self.previewLayer = preview
 
-        let preview = AVCaptureVideoPreviewLayer(session: session)
-        preview.videoGravity = .resizeAspectFill
-        preview.frame = view.bounds
-        view.layer.addSublayer(preview)
-        previewLayer = preview
-
-        // A resizable iPad window's aspect ratio doesn't tell us how the
-        // camera is held. Let AVFoundation track the preview's orientation.
-        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
-        rotationCoordinator = coordinator
-        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) {
-            [weak preview] coordinator, _ in
-            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
-            guard let connection = preview?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
-            connection.videoRotationAngle = angle
+                // A resizable iPad window's aspect ratio doesn't tell us how the
+                // camera is held. Let AVFoundation track the preview's orientation.
+                let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+                self.rotationCoordinator = coordinator
+                self.rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) {
+                    [weak preview] coordinator, _ in
+                    let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+                    guard let connection = preview?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+                    connection.videoRotationAngle = angle
+                }
+                self.isCaptureConfigured = true
+                self.startCaptureIfVisible()
+            }
         }
-        isCaptureConfigured = true
-        startCaptureIfVisible()
     }
 
     private func startCaptureIfVisible() {
         guard isVisible, isCaptureConfigured else { return }
-        sessionQueue.async { [session] in
-            if !session.isRunning {
-                session.startRunning()
-            }
+        sessionQueue.async { [weak self, session] in
+            guard self?.shouldRunSession == true, !session.isRunning else { return }
+            session.startRunning()
         }
     }
 

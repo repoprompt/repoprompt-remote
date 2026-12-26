@@ -6,7 +6,7 @@ public enum RemoteReconnectDiagnostics {
     public static let historyLimit = 30
     public static let historyKey = "RepoPromptRemote.reconnectHistory"
 
-    public enum Network: String, Codable {
+    public enum Network: String, Codable, Sendable {
         case wifi, cellular, ethernet, other, offline, unknown
 
         public init(interface: String) {
@@ -20,7 +20,7 @@ public enum RemoteReconnectDiagnostics {
         }
     }
 
-    public enum Stage: String, Codable {
+    public enum Stage: String, Codable, Sendable {
         case localIdentity = "local_identity"
         case binding
         case endpointStartup = "endpoint_startup"
@@ -31,11 +31,11 @@ public enum RemoteReconnectDiagnostics {
         case syncConfirmation = "sync_confirmation"
     }
 
-    public enum Outcome: String, Codable {
+    public enum Outcome: String, Codable, Sendable {
         case connected, failed, cancelled
     }
 
-    public enum Reason: String, Codable {
+    public enum Reason: String, Codable, Sendable {
         case networkChanged = "network_changed"
         case cancelled
         case bindingUnavailable = "binding_unavailable"
@@ -86,12 +86,12 @@ public enum RemoteReconnectDiagnostics {
         }
     }
 
-    public struct Timing: Codable {
+    public struct Timing: Codable, Sendable {
         public let stage: Stage
         public let milliseconds: Int
     }
 
-    public struct Entry: Codable {
+    public struct Entry: Codable, Sendable {
         public let startedAt: Date
         public let network: Network
         public let endingNetwork: Network
@@ -109,7 +109,7 @@ public enum RemoteReconnectDiagnostics {
         public let snapshotBytes: Int?
     }
 
-    public struct Attempt {
+    public struct Attempt: Sendable {
         public init() {}
 
         public let startedAt = Date()
