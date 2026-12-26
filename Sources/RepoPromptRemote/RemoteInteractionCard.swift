@@ -17,12 +17,12 @@ struct RemoteInteractionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
             Label(
                 interaction.title ?? (isApproval ? "Approval required" : "Your response is needed"),
                 systemImage: isApproval ? "hand.raised.fill" : (isSecure ? "lock.fill" : "questionmark.circle.fill")
             )
-            .font(.headline)
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(Color.remoteWarmOrange)
 
             if interaction.questionnaire == nil, let prompt = interaction.prompt, !prompt.isEmpty {
@@ -31,7 +31,7 @@ struct RemoteInteractionCard: View {
 
             if let reason = interaction.responseUnavailableReason {
                 Label(reason, systemImage: "desktopcomputer")
-                    .font(.subheadline)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if isApproval {
                 HStack {
@@ -72,12 +72,10 @@ struct RemoteInteractionCard: View {
                 }
             }
         }
-        .padding(14)
-        .background(Color.remoteWarmOrange.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.remoteWarmOrange.opacity(0.35), lineWidth: 1)
-        }
+        .font(.footnote)
+        .controlSize(.small)
+        .padding(8)
+        .background(Color.remoteWarmOrange.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
         .disabled(pendingCommandID != nil || awaitingRefresh)
         .opacity(pendingCommandID != nil || awaitingRefresh ? 0.65 : 1)
         .onChange(of: model.commandActivity) { _, activity in
@@ -123,7 +121,7 @@ private struct RemoteQuestionnaireView: View {
     private var isLastQuestion: Bool { index == questionnaire.questions.count - 1 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             if questionnaire.questions.count > 1 {
                 Text("Question \(index + 1) of \(questionnaire.questions.count)")
                     .font(.caption)
@@ -135,7 +133,7 @@ private struct RemoteQuestionnaireView: View {
                 RemoteMarkdownText(markdown: context)
             }
             if let header = question.header, !header.isEmpty {
-                Text(header).font(.subheadline.weight(.semibold))
+                Text(header).font(.footnote.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
             }
             RemoteMarkdownText(markdown: question.prompt)
@@ -198,7 +196,7 @@ private struct RemoteQuestionnaireView: View {
             let keepsText = question.allowsMultiple || question.allowsNote || indices.isEmpty
             answers[question.id] = .init(selectedOptionIndices: indices, text: keepsText ? answer.text : nil)
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 6) {
                 Image(systemName: icon)
                     .foregroundStyle(selected ? Color.remoteWarmOrange : .secondary)
                     .accessibilityHidden(true)
@@ -212,8 +210,8 @@ private struct RemoteQuestionnaireView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
             .frame(minHeight: 44)
             .background(.primary.opacity(selected ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())

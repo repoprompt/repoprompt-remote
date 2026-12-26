@@ -236,6 +236,8 @@ final class RemoteAppModel: ObservableObject {
         }
     }
 
+    let composerDrafts = RemoteComposerDraftStore()
+    let modelShortcuts: RemoteModelShortcuts
     private static let notificationRelayURLKey = "RepoPromptRemote.notificationRelayURL"
     private static let connectionLogger = Logger(subsystem: "com.repoprompt.remote", category: "Connection")
     private static let unpairLogger = Logger(subsystem: "com.repoprompt.remote", category: "Unpair")
@@ -303,8 +305,10 @@ final class RemoteAppModel: ObservableObject {
         irohIdentityStore: RemoteIrohIdentityStore = RemoteIrohIdentityStore(),
         connectionFactory: ConnectionFactory = .live,
         monitorNetwork: Bool = true,
+        modelShortcutDefaults: UserDefaults? = .standard,
         reconnectHistoryDefaults: UserDefaults? = .standard
     ) {
+        modelShortcuts = RemoteModelShortcuts(defaults: modelShortcutDefaults)
         self.credentialStore = credentialStore
         self.irohIdentityStore = irohIdentityStore
         self.connectionFactory = connectionFactory
@@ -530,8 +534,13 @@ final class RemoteAppModel: ObservableObject {
         snapshot?.agentCatalog ?? []
     }
 
+    /// An interruption can pause sending without interrupting local editing.
+    var canDraftChat: Bool {
+        snapshot?.authorization.allows(.control) == true
+    }
+
     var canControlChat: Bool {
-        connectionState == .connected && snapshot?.authorization.allows(.control) == true
+        connectionState == .connected && canDraftChat
     }
 
     func workspaceVoiceUnavailableReason(for workspaceID: UUID?) -> String? {
@@ -1483,6 +1492,8 @@ final class RemoteAppModel: ObservableObject {
         selectionOverridesBySessionID = [:]
         visibleSessionID = nil
         hasEstablishedSnapshot = false
+        composerDrafts.removeAll()
+        modelShortcuts.clear()
         commandActivity = RemoteCommandActivityState()
         lastCommandCompletion = nil
         lastAcceptedCommand = nil
@@ -2071,6 +2082,13 @@ final class RemoteAppModel: ObservableObject {
                 {
                     selectionOverridesBySessionID[sessionID] = resolvedSelection
                 }
+                if request.operation == .configureSession, request.modelID != nil,
+                   let chosen = RemoteModelID(
+                       response.resolvedSelection?.agentID ?? request.agentID,
+                       response.resolvedSelection?.modelID ?? request.modelID
+                   ) {
+                    modelShortcuts.remember(chosen)
+                }
                 if let provisional = RemoteProvisionalSessionRoute.acceptedStart(
                     response: response,
                     request: request
@@ -2176,6 +2194,7 @@ final class RemoteAppModel: ObservableObject {
     private func recordCommandCompletion(_ completion: RemoteCommandCompletion) {
         lastCommandCompletion = completion
         commandActivity.record(completion)
+        composerDrafts.record(completion)
     }
 
     func presentError(_ message: String) {

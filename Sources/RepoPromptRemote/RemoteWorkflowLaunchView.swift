@@ -29,18 +29,16 @@ struct RemoteWorkflowLaunchView: View {
     @EnvironmentObject private var model: RemoteAppModel
 
     let workspace: RemoteWorkspaceSummary
+    @Bindable var draft: RemoteComposerDraft
     let onCancel: () -> Void
 
-    @State private var selectedWorkflowID: String?
-    @State private var interviewFirst = false
+    @State private var confirmingClose = false
     @State private var showsAllWorkflows = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 480 : 315), spacing: 12, alignment: .top)]
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 400 : 238), spacing: 6, alignment: .top)]
     }
-
-    private let workflowCardMinimumHeight: CGFloat = 112
 
     private var orderedWorkflows: [RemoteWorkflowDescriptor] {
         RemoteWorkflowCatalogOrdering.ordered(model.workflowCatalog)
@@ -61,23 +59,20 @@ struct RemoteWorkflowLaunchView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Label(workspace.name, systemImage: "folder")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text("What are we building?")
-                        .font(.largeTitle.bold())
-                }
+            VStack(alignment: .leading, spacing: 3) {
+                Label(workspace.name, systemImage: "folder")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
 
                 interviewOption
 
                 if orderedWorkflows.isEmpty {
                     fallbackCard
                 } else {
-                    defaultWorkflowCard
+                    workflowCard(nil)
 
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(primaryWorkflows, id: \.id) { workflow in
                             workflowCard(workflow)
                         }
@@ -85,182 +80,110 @@ struct RemoteWorkflowLaunchView: View {
 
                     if !remainingWorkflows.isEmpty {
                         DisclosureGroup("All workflows", isExpanded: $showsAllWorkflows) {
-                            LazyVGrid(columns: columns, spacing: 12) {
+                            LazyVGrid(columns: columns, spacing: 2) {
                                 ForEach(remainingWorkflows, id: \.id) { workflow in
                                     workflowCard(workflow)
                                 }
                             }
-                            .padding(.top, 12)
+                            .padding(.top, 4)
                         }
-                        .font(.headline)
+                        .font(.footnote.weight(.semibold))
                     }
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 8)
             .padding(.top, 4)
-            .padding(.bottom, 18)
+            .padding(.bottom, 6)
             .frame(maxWidth: RemoteConversationLayout.maxWidth)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
-        .remoteChatComposer(
-            workspaceID: workspace.workspaceID,
-            destination: .newChat(workflowID: selectedWorkflowID, interviewFirst: interviewFirst)
-        )
+        .disabled(draft.pendingSendID != nil)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            RemoteChatComposer(draft: draft, runState: nil)
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Cancel", action: onCancel)
-                    .keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    if draft.hasContent || draft.isLoading {
+                        confirmingClose = true
+                    } else {
+                        onCancel()
+                    }
+                }
+                .disabled(draft.pendingSendID != nil)
+                .keyboardShortcut(.cancelAction)
+                .confirmationDialog("Keep this draft?", isPresented: $confirmingClose, titleVisibility: .visible) {
+                    Button("Keep Draft", action: onCancel)
+                    Button("Discard Draft", role: .destructive) {
+                        draft.discard()
+                        onCancel()
+                    }
+                    Button("Continue Editing", role: .cancel) {}
+                } message: {
+                    Text("Reopen New Session in this project to continue while the app is running.")
+                }
             }
         }
-        .onChange(of: model.workflowCatalog) { _, catalog in
-            selectedWorkflowID = RemoteWorkflowCatalogOrdering.reconciledSelection(
-                selectedWorkflowID,
-                in: catalog
-            )
+        .onChange(of: model.workflowCatalog, initial: true) { _, catalog in
+            draft.workflowID = RemoteWorkflowCatalogOrdering.reconciledSelection(draft.workflowID, in: catalog)
+            if remainingWorkflows.contains(where: { $0.id == draft.workflowID }) { showsAllWorkflows = true }
         }
     }
 
     private var interviewOption: some View {
-        Toggle(isOn: $interviewFirst) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Interview first")
-                    .font(.headline)
-                Text("Ask clarifying questions before starting work.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .controlSize(.small)
-        .tint(Color.remoteWarmOrange)
-        .disabled(!model.canControlChat)
-        .padding(14)
-        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+        Toggle("Interview first", isOn: $draft.interviewFirst)
+            .font(.footnote.weight(.medium))
+            .controlSize(.small)
+            .tint(Color.remoteWarmOrange)
+            .disabled(!model.canControlChat)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 44)
+            .accessibilityHint("Ask clarifying questions before starting work.")
     }
 
     private var fallbackCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text("No workflow")
-                .font(.headline)
-            Text("This Mac does not publish workflow details. Your prompt will be sent without a workflow.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        Label("This Mac does not offer workflows.", systemImage: "sparkles")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
     }
 
-    private var defaultWorkflowCard: some View {
-        Button {
-            selectedWorkflowID = nil
+    private func workflowCard(_ workflow: RemoteWorkflowDescriptor?) -> some View {
+        let accent = Color(remoteHex: workflow?.accentColorHex) ?? .remoteWarmOrange
+        let selected = draft.workflowID == workflow?.id
+        let title = workflow?.displayName ?? "No workflow"
+        return Button {
+            draft.workflowID = workflow?.id
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 42, height: 42)
-                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("No workflow")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text("Send your prompt without applying a workflow.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if selectedWorkflowID == nil {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.remoteWarmOrange)
-                }
-            }
-            .padding(14)
-            .background(
-                selectedWorkflowID == nil ? Color.remoteWarmOrange.opacity(0.15) : Color.secondary.opacity(0.07),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        selectedWorkflowID == nil ? Color.remoteWarmOrange.opacity(0.72) : Color.secondary.opacity(0.15),
-                        lineWidth: 1
-                    )
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(selectedWorkflowID == nil ? "Selected" : "Not selected")
-    }
-
-    @ViewBuilder
-    private func workflowCard(_ workflow: RemoteWorkflowDescriptor) -> some View {
-        let accent = Color(remoteHex: workflow.accentColorHex) ?? .remoteWarmOrange
-        let hasAuthoritativeVisuals = workflow.iconName != nil
-            || workflow.accentColorHex != nil
-            || workflow.descriptionText != nil
-        Button {
-            selectedWorkflowID = workflow.id
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: workflow.iconName ?? "sparkles")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(hasAuthoritativeVisuals ? accent : .secondary)
-                    .frame(width: 42, height: 42)
-                    .background(
-                        (hasAuthoritativeVisuals ? accent : Color.secondary).opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(workflow.displayName)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let description = workflow.descriptionText, !description.isEmpty {
+            HStack(spacing: 7) {
+                Image(systemName: workflow?.iconName ?? "sparkles")
+                    .font(.footnote)
+                    .foregroundStyle(accent)
+                    .frame(width: 17)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.footnote.weight(.semibold))
+                    if let description = workflow?.descriptionText, !description.isEmpty {
                         Text(description)
-                            .font(.subheadline)
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(selected || typeSize.isAccessibilitySize ? nil : 1)
                     }
                 }
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                Group {
-                    if selectedWorkflowID == workflow.id {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(accent)
-                    } else {
-                        Color.clear
-                    }
+                if selected {
+                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(accent)
                 }
-                .frame(width: 20, height: 20)
             }
-            .padding(14)
-            .frame(
-                maxWidth: .infinity,
-                minHeight: workflowCardMinimumHeight,
-                alignment: .topLeading
-            )
-            .background(
-                selectedWorkflowID == workflow.id ? accent.opacity(0.13) : Color.secondary.opacity(0.07),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        selectedWorkflowID == workflow.id ? accent.opacity(0.65) : Color.secondary.opacity(0.15),
-                        lineWidth: 1
-                    )
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(minHeight: 44)
+            .background(selected ? accent.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(workflow.displayName) workflow")
-        .accessibilityValue(selectedWorkflowID == workflow.id ? "Selected" : "Not selected")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

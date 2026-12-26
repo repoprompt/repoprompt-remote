@@ -8,55 +8,87 @@ struct RemoteChatSidebar<ProjectButton: View>: View {
     let selection: UUID?
     let onSelect: (RemoteChatListItem) -> Void
     let onNewSession: (() -> Void)?
+    let onResumeDraft: (() -> Void)?
     let onSettings: () -> Void
     @ViewBuilder let projectButton: () -> ProjectButton
     @State private var search = ""
+    @FocusState private var searchPresented: Bool
+
+    private func endSearch() {
+        searchPresented = false
+        search = ""
+    }
+
+    private func select(_ item: RemoteChatListItem) {
+        endSearch()
+        onSelect(item)
+    }
 
     // Filtering and collapsing a column can clear List's selection. Only a
     // positive selection should change the conversation in the detail column.
     private var selectedRow: Binding<UUID?> {
         Binding(get: { selection }, set: { id in
             if let item = rows.first(where: { $0.id == id })?.item {
-                onSelect(item)
+                select(item)
             }
         })
     }
 
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = rows.filter { $0.matches(query) }
+        let matches = query.isEmpty ? rows : rows.filter { $0.matches(query) }
+        let filtering = searchPresented || !query.isEmpty
         ScrollViewReader { proxy in
             List(selection: selectedRow) {
-                projectButton()
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-
-                Section("Chats") {
+                Group {
+                    if !filtering {
+                        projectButton()
+                        if let workspace, let onResumeDraft {
+                            RemoteNewChatDraftButton(workspaceID: workspace.workspaceID, action: onResumeDraft)
+                        }
+                    }
                     ForEach(matches) { row in
                         RemoteChatSidebarRow(row: row)
                             .tag(row.id)
                     }
                     if matches.isEmpty, !query.isEmpty {
-                        ContentUnavailableView.search(text: query)
+                        Text("No matching chats").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        RemoteHistoryFooter(phase: historyPhase, hasWorkspace: workspace != nil, isEmpty: rows.isEmpty)
                     }
-                    RemoteHistoryFooter(phase: historyPhase, hasWorkspace: workspace != nil, isEmpty: rows.isEmpty)
                 }
+                .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
+                .listRowSeparator(.hidden)
             }
             .id(workspace?.workspaceID)
-            .listStyle(.sidebar)
-            .searchable(text: $search, placement: .sidebar, prompt: "Search chats")
-            .onChange(of: workspace?.workspaceID) { _, _ in search = "" }
+            .listStyle(.plain)
+            .remoteCompactList()
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                RemoteSearchField(
+                    title: "Search chats", text: $search, focus: $searchPresented,
+                    singleMatch: !query.isEmpty && matches.count == 1
+                ) {
+                    searchPresented = false
+                    if !query.isEmpty, matches.count == 1, let match = matches.first { select(match.item) }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(.background)
+            }
+            .onChange(of: workspace?.workspaceID) { _, _ in endSearch() }
             .onChange(of: selection, initial: true) { _, id in
                 guard let id else { return }
-                if !matches.contains(where: { $0.id == id }) { search = "" }
+                if !matches.contains(where: { $0.id == id }) { endSearch() }
                 proxy.scrollTo(id)
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            RemoteNavigationFooter(onSettings: onSettings)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.bar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !filtering {
+                RemoteNavigationFooter(onSettings: onSettings)
+                    .padding(.leading, 12)
+                    .background(.background)
+            }
         }
         .navigationTitle("Workspace")
         .navigationBarTitleDisplayMode(.inline)
@@ -78,23 +110,66 @@ private struct RemoteChatSidebarRow: View {
     let row: RemoteSessionNavigationRow
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 7) {
             RemoteSessionStatusPlate(row: row)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(row.item.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .lineLimit(2)
                 Text(row.item.detail ?? row.item.status)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            RemoteDraftIndicator(item: row.item)
         }
-        .padding(.leading, CGFloat(min(row.depth, 5)) * 12)
+        .padding(.leading, CGFloat(min(row.depth, 5)) * 8)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct RemoteDraftIndicator: View {
+    @EnvironmentObject private var model: RemoteAppModel
+    let item: RemoteChatListItem
+
+    var body: some View {
+        let key = RemoteDraftKey(workspaceID: item.workspaceID, sessionID: item.id)
+        if let indicator = model.composerDrafts.indicators[key] {
+            Text(indicator == .sending ? "Sending" : "Draft")
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .foregroundStyle(Color.remoteWarmOrange)
+                .background(.background, in: Capsule())
+                .layoutPriority(1)
+        }
+    }
+}
+
+struct RemoteNewChatDraftButton: View {
+    @EnvironmentObject private var model: RemoteAppModel
+    let workspaceID: String
+    let action: () -> Void
+
+    var body: some View {
+        let key = RemoteDraftKey(workspaceID: workspaceID, sessionID: nil)
+        if let indicator = model.composerDrafts.indicators[key] {
+            Button(action: action) {
+                Label(indicator == .sending ? "Sending…" : "Resume draft", systemImage: "square.and.pencil")
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityLabel(indicator == .sending ? "Sending new chat" : "Resume new chat draft")
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+        }
     }
 }
 
@@ -140,23 +215,20 @@ struct RemoteWorkspaceButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                WorkspaceMark(isOpen: workspace?.isOpen == true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Project").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(workspace?.name ?? "Choose a project")
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                Image(systemName: workspace?.isOpen == true ? "folder.fill" : "folder")
+                    .foregroundStyle(Color.remoteWarmOrange)
+                    .frame(width: 18)
+                Text(workspace?.name ?? "Choose a project")
+                    .font(.footnote.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
             }
-            .padding(12)
-            .background(.background.opacity(0.72), in: RoundedRectangle(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).stroke(.quaternary, lineWidth: 1) }
+            .font(.footnote)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(model.workspaces.isEmpty)
@@ -170,27 +242,17 @@ struct RemoteNavigationFooter: View {
     let onSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 4) {
             Button { showingConnectionDetails = true } label: {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(connectionStatusColor)
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
-                            .font(.footnote.weight(.semibold))
-                        Text(model.connectionStatusLabel)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                HStack(spacing: 6) {
+                    Circle().fill(connectionStatusColor).frame(width: 6, height: 6)
+                    Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
+                        .font(.caption.weight(.semibold))
+                    Text(model.connectionStatusLabel)
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
-                .padding(10)
-                .frame(minHeight: 44)
-                .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -203,38 +265,20 @@ struct RemoteNavigationFooter: View {
             }
 
             Button(action: onSettings) {
-                HStack(spacing: 10) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                    Text("Settings")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .frame(minHeight: 42)
-                .contentShape(Rectangle())
+                Image(systemName: "gearshape")
+                    .font(.subheadline)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("Settings")
             .buttonStyle(.plain)
             .keyboardShortcut(",", modifiers: .command)
         }
-        .font(.subheadline.weight(.medium))
+        .font(.footnote.weight(.medium))
     }
 
     private var connectionStatusColor: Color {
         if model.connectionState == .connected { return .green }
         return model.isRecovering ? .yellow : .red
-    }
-}
-
-private struct WorkspaceMark: View {
-    let isOpen: Bool
-
-    var body: some View {
-        Image(systemName: isOpen ? "folder.fill" : "folder")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(Color.remoteWarmOrange)
-            .frame(width: 34, height: 34)
-            .background(Color.remoteWarmOrange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
     }
 }

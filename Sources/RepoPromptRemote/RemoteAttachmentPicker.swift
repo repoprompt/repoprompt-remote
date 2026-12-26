@@ -58,11 +58,12 @@ private struct RemotePickedPhoto: Transferable {
     }
 }
 
-private enum RemoteAttachmentPickerError: LocalizedError {
+enum RemoteAttachmentPickerError: LocalizedError {
     case notAFile
     case tooLarge(String)
     case tooMany
     case totalLimit
+    case draftLimit
     case unavailablePhoto
 
     var errorDescription: String? {
@@ -71,53 +72,14 @@ private enum RemoteAttachmentPickerError: LocalizedError {
         case let .tooLarge(name): "\(name) exceeds the 20 MB limit."
         case .tooMany: "Attach up to 10 files per message."
         case .totalLimit: "Attachments exceed the 50 MB limit for one message."
+        case .draftLimit: "Remove attachments from another draft before adding more files."
         case .unavailablePhoto: "Photos could not provide this image."
         }
     }
 }
 
-@MainActor
-final class RemoteAttachmentDraft: ObservableObject {
-    @Published private(set) var files: [RemoteDraftAttachment] = []
-    @Published private(set) var isLoading = false
-
-    func remove(_ id: UUID) { files.removeAll { $0.id == id } }
-    func clear() { files.removeAll() }
-
-    func load<Selection>(
-        _ selections: [Selection],
-        read: (Selection) async throws -> RemoteDraftAttachment,
-        onError: (String) -> Void
-    ) async {
-        guard !isLoading, !selections.isEmpty else { return }
-        isLoading = true
-        defer { isLoading = false }
-        var firstError: Error?
-        for selection in selections {
-            guard !Task.isCancelled else { return }
-            guard files.count < RemoteAttachmentLimits.maxCount else {
-                firstError = firstError ?? RemoteAttachmentPickerError.tooMany
-                break
-            }
-            do {
-                let attachment = try await read(selection)
-                try Task.checkCancellation()
-                guard files.reduce(attachment.bytes.count, { $0 + $1.bytes.count }) <= RemoteAttachmentLimits.maxTotalBytes else {
-                    throw RemoteAttachmentPickerError.totalLimit
-                }
-                files.append(attachment)
-            } catch is CancellationError {
-                return
-            } catch {
-                firstError = firstError ?? error
-            }
-        }
-        if let firstError { onError(firstError.localizedDescription) }
-    }
-}
-
 struct RemoteAttachmentPicker: View {
-    @ObservedObject var draft: RemoteAttachmentDraft
+    let draft: RemoteComposerDraft
     let buttonHeight: CGFloat
     let isEnabled: Bool
     let onError: (String) -> Void
@@ -135,13 +97,14 @@ struct RemoteAttachmentPicker: View {
                 if draft.isLoading {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "plus").font(.body.weight(.semibold))
+                    Image(systemName: "plus").font(.footnote.weight(.semibold))
                 }
             }
             .frame(width: buttonHeight, height: buttonHeight)
             .foregroundStyle(Color.remoteWarmOrange)
             .background(Color.remoteWarmOrange.opacity(0.12), in: Circle())
-            .contentShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled || draft.isLoading || draft.files.count >= RemoteAttachmentLimits.maxCount)
@@ -181,24 +144,24 @@ struct RemoteAttachmentPicker: View {
 }
 
 struct RemoteAttachmentDraftStrip: View {
-    @ObservedObject var draft: RemoteAttachmentDraft
+    let draft: RemoteComposerDraft
     let isSending: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             if isSending {
                 ProgressView("Sending attachments…")
                     .font(.caption)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     ForEach(draft.files) { file in
-                        HStack(spacing: 7) {
+                        HStack(spacing: 4) {
                             if let data = file.thumbnail, let image = UIImage(data: data) {
                                 Image(uiImage: image)
                                     .resizable().scaledToFill()
-                                    .frame(width: 32, height: 32).clipped()
+                                    .frame(width: 26, height: 26).clipped()
                                     .clipShape(.rect(cornerRadius: 5))
                                     .accessibilityHidden(true)
                             } else {
@@ -212,7 +175,7 @@ struct RemoteAttachmentDraftStrip: View {
                             .accessibilityLabel("Remove \(file.name)")
                         }
                         .font(.caption)
-                        .padding(.leading, 8)
+                        .padding(.leading, 5)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                     }
                 }

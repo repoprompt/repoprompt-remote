@@ -27,14 +27,14 @@ struct RemoteChatDetailsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            RemoteCompactList {
                 RemoteConnectionSection()
 
                 Section("Run") {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         RemoteRunStateBadge(state: session.runState)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(session.status).font(.headline)
+                            Text(session.status).font(.footnote.weight(.semibold))
                         }
                     }
                     if let activity = session.latestMeaningfulActivity {
@@ -55,7 +55,7 @@ struct RemoteChatDetailsView: View {
                                     Text(workflow.displayName)
                                     if let description = workflow.descriptionText {
                                         Text(description)
-                                            .font(.footnote)
+                                            .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
                                 }
@@ -153,11 +153,11 @@ struct RemoteConnectionSection: View {
 
     var body: some View {
         Section("Mac") {
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(color)
                     .frame(width: 8, height: 8)
-                    .frame(width: 24)
+                    .frame(width: 18)
                     .accessibilityHidden(true)
                 Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
                 Spacer(minLength: 12)
@@ -173,7 +173,7 @@ struct RemoteConnectionSection: View {
             if model.connectionState != .connected {
                 if let issue = model.connectionIssue {
                     Text(issue)
-                        .font(.footnote)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 if !model.isRecovering {
@@ -206,6 +206,6 @@ struct RemoteRunStateBadge: View {
                 Image(systemName: "circle").foregroundStyle(.secondary)
             }
         }
-        .frame(width: 24, height: 24)
+        .frame(width: 18, height: 18)
     }
 }

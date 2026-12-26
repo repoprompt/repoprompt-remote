@@ -11,6 +11,7 @@ struct RootView: View {
                 PairingView()
             }
         }
+        .font(.footnote)
         .tint(Color.remoteWarmOrange)
         .sheet(isPresented: $model.showingPairing, onDismiss: {
             model.cancelPairing()
@@ -32,7 +33,7 @@ struct PairingView: View {
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 840 && geometry.size.width > geometry.size.height
                     && !typeSize.isAccessibilitySize
-                let layout = wide ? AnyLayout(HStackLayout(spacing: 48)) : AnyLayout(VStackLayout(spacing: 24))
+                let layout = wide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(spacing: 12))
                 ScrollView {
                     layout {
                         introduction
@@ -40,7 +41,8 @@ struct PairingView: View {
                         pairingSteps
                             .frame(maxWidth: 460)
                     }
-                    .padding(24)
+                    .font(.footnote)
+                    .padding(12)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -60,17 +62,17 @@ struct PairingView: View {
     }
 
     private var introduction: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 12) {
             Image("RemoteWelcomeIcon")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 104, height: 104)
-                .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .shadow(color: .black.opacity(0.22), radius: 12, y: 6)
 
-            VStack(spacing: 8) {
+            VStack(spacing: 5) {
                 Text("RepoPrompt Remote")
-                    .font(.largeTitle.bold())
+                    .font(.headline)
                     .multilineTextAlignment(.center)
                 Text("Pair with your Mac to supervise and control RepoPrompt agents.")
                     .multilineTextAlignment(.center)
@@ -80,13 +82,13 @@ struct PairingView: View {
     }
 
     private var pairingSteps: some View {
-        VStack(spacing: 24) {
-            VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
                 PairingStep(number: "1", title: "Show the pairing code", detail: "In RepoPrompt on your Mac, open Settings → Remote and enable pairing.")
                 PairingStep(number: "2", title: "Scan the code", detail: "Point your camera at the code shown on your Mac.")
                 PairingStep(number: "3", title: "Use your Mac remotely", detail: "Your Mac remains in control while you supervise its projects and agents.")
             }
-            .padding()
+            .padding(9)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
 
             if let issue = model.connectionIssue {
@@ -98,7 +100,7 @@ struct PairingView: View {
                     .buttonStyle(.borderedProminent)
                 Button("Reset local pairing", role: .destructive) { showingResetConfirmation = true }
             } else if model.hasPendingPairing {
-                VStack(spacing: 10) {
+                VStack(spacing: 6) {
                     if let progress = model.pairingProgress {
                         ProgressView(progress)
                     } else if model.isRecovering {
@@ -127,7 +129,7 @@ struct PairingView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .controlSize(.regular)
             }
         }
     }
@@ -139,15 +141,15 @@ private struct PairingStep: View {
     let detail: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 7) {
             Text(number)
                 .font(.caption.bold())
                 .foregroundStyle(.black)
-                .frame(width: 24, height: 24)
+                .frame(width: 19, height: 19)
                 .background(Color.remoteOrangeFill, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.bold())
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                Text(title).font(.footnote.bold())
+                Text(detail).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -170,13 +172,12 @@ private struct PairingScannerScreen: View {
                 .id(model.scannerGeneration)
                 .ignoresSafeArea()
 
-                VStack(spacing: 8) {
+                VStack(spacing: 5) {
                     Text("Scan the pairing code shown in RepoPrompt Settings → Remote.")
                         .font(.footnote.weight(.semibold))
                         .multilineTextAlignment(.center)
 #if DEBUG
-                    Divider()
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text("Debug pairing")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -192,16 +193,17 @@ private struct PairingScannerScreen: View {
                     }
 #endif
                 }
-                .padding()
+                .font(.footnote)
+                .padding(9)
                 .frame(maxWidth: .infinity)
                 .background(.ultraThinMaterial)
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let error = model.transientError {
                     RemoteErrorBanner(message: error)
-                        .padding(.top, 8)
+                        .padding(.top, 5)
                         .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, 5)
                 }
             }
             .navigationTitle("Pair with Mac")

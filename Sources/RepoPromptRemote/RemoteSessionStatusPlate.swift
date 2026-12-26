@@ -27,18 +27,11 @@ struct RemoteSessionStatusPlate: View {
     }
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(color.opacity(hasUnseenHalo ? 0.17 : 0.08))
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(color.opacity(hasUnseenHalo ? 0.8 : 0.2), lineWidth: hasUnseenHalo ? 1.5 : 1)
-
-            statusGlyph
-
-        }
-        .frame(width: 24, height: 24)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+        statusGlyph
+            .frame(width: 18, height: 18)
+            .background(hasUnseenHalo ? color.opacity(0.18) : .clear, in: Circle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel)
     }
 
     @ViewBuilder

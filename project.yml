@@ -52,8 +52,6 @@ targets:
     sources:
       - path: Sources/RepoPromptRemote
       - path: Sources/WorkspaceVoiceLauncher
-    resources:
-      - path: Sources/RepoPromptRemote/Assets.xcassets
     dependencies:
       - package: RepoPromptRemoteNetworking
       - package: Sentry

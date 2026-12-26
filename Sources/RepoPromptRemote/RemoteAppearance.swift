@@ -98,3 +98,72 @@ extension UIColor {
         }
     }
 }
+
+/// A shared search field keeps text, icons and hit areas consistent in narrow panes.
+struct RemoteSearchField: View {
+    let title: String
+    @Binding var text: String
+    let focus: FocusState<Bool>.Binding
+    var singleMatch = false
+    var onSubmit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { focus.wrappedValue = true } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 32, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Focus \(title.lowercased())")
+            .keyboardShortcut("f", modifiers: .command)
+            TextField(title, text: $text)
+                .focused(focus)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(singleMatch ? .go : .search)
+                .onSubmit(onSubmit)
+                .accessibilityLabel(title)
+                .foregroundStyle(.primary)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .frame(minHeight: 36)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+extension View {
+    func remoteCompactList() -> some View {
+        self.font(.footnote)
+            .controlSize(.small)
+            .environment(\.defaultMinListRowHeight, 36)
+            .environment(\.defaultMinListHeaderHeight, 20)
+            .listSectionSpacing(6)
+            .contentMargins(.vertical, 4, for: .scrollContent)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct RemoteCompactList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        List {
+            content()
+                .listRowInsets(EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 12))
+                .listRowSeparator(.hidden)
+                .listSectionSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .remoteCompactList()
+    }
+}

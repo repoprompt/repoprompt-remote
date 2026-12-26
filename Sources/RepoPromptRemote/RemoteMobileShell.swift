@@ -152,6 +152,7 @@ struct RemoteMobileShell: View {
                 selection: visibleSessionID,
                 onSelect: selectChat,
                 onNewSession: widthClass == .compact ? openWorkflowLaunch : nil,
+                onResumeDraft: showingWorkflowLaunch && widthClass == .regular ? nil : openWorkflowLaunch,
                 onSettings: { showingSettings = true }
             ) {
                 RemoteWorkspaceButton(workspace: selectedWorkspace, action: showProjects)
@@ -174,6 +175,7 @@ struct RemoteMobileShell: View {
 
     private var phoneView: some View {
         conversation
+            .disabled(drawerIsOpen)
             .accessibilityHidden(drawerIsOpen)
             .background {
                 RemoteDrawerEdgeGesture(
@@ -223,9 +225,13 @@ struct RemoteMobileShell: View {
                         .padding(.horizontal, 12)
                 }
                 if showingWorkflowLaunch, let workspace = selectedWorkspace {
-                    RemoteWorkflowLaunchView(workspace: workspace, onCancel: closeWorkflowLaunch)
-                        .id(workspace.workspaceID)
-                        .environmentObject(model)
+                    RemoteWorkflowLaunchView(
+                        workspace: workspace,
+                        draft: model.composerDrafts.draft(workspaceID: workspace.workspaceID),
+                        onCancel: closeWorkflowLaunch
+                    )
+                    .id(workspace.workspaceID)
+                    .environmentObject(model)
                 } else if let chat = selectedChat {
                     if chat.isProvisional {
                         MobileProvisionalSessionView(
@@ -260,7 +266,7 @@ struct RemoteMobileShell: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(action: openDrawer) {
                             Image(systemName: "line.3.horizontal")
-                                .font(.body.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
@@ -338,7 +344,7 @@ struct RemoteMobileShell: View {
                         selectedWorkspace: selectedWorkspace,
                         historyPhase: history?.phase,
                         rows: navigationRows,
-                        selectedSessionID: selectedSessionID,
+                        selectedSessionID: visibleSessionID,
                         onShowProjects: showProjects,
                         onSelectChat: selectChat,
                         onNewSession: openWorkflowLaunch,
@@ -494,7 +500,7 @@ struct RemoteNavigationStatusHeader: View {
     var body: some View {
         VStack(spacing: 1) {
             Text(title)
-                .font(.headline)
+                .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             HStack(spacing: 5) {
                 Circle()
@@ -705,8 +711,12 @@ private struct RemoteNavigationDrawer: View {
     let onSettings: () -> Void
     let onClose: () -> Void
     let drawerFocus: AccessibilityFocusState<RemoteDrawerFocus?>.Binding
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = query.isEmpty ? rows : rows.filter { $0.matches(query) }
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Workspace")
@@ -724,52 +734,64 @@ private struct RemoteNavigationDrawer: View {
                 .accessibilityFocused(drawerFocus, equals: .closeButton)
             }
             .padding(.horizontal, 4)
-            .padding(.bottom, 12)
 
-            RemoteWorkspaceButton(workspace: selectedWorkspace, action: onShowProjects)
+            if !searchFocused {
+                RemoteWorkspaceButton(workspace: selectedWorkspace, action: onShowProjects)
+            }
 
-            Divider().padding(.vertical, 16)
+            HStack(spacing: 6) {
+                RemoteSearchField(
+                    title: "Search chats", text: $search, focus: $searchFocused,
+                    singleMatch: !query.isEmpty && matches.count == 1
+                ) {
+                    searchFocused = false
+                    if !query.isEmpty, matches.count == 1, let match = matches.first {
+                        onSelectChat(match.item)
+                    }
+                }
 
-            HStack {
-                Text("Chats")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .tracking(1.2)
-                Spacer()
                 Button(action: onNewSession) {
                     Image(systemName: "plus")
-                        .font(.footnote.weight(.bold))
-                        .frame(width: 32, height: 32)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("New session")
+                .disabled(selectedWorkspace == nil)
             }
-            .padding(.horizontal, 4)
-            .padding(.bottom, 6)
+            .padding(.bottom, 2)
 
             ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 1) {
-                    ForEach(rows) { row in
+                LazyVStack(spacing: 0) {
+                    if query.isEmpty, let workspace = selectedWorkspace {
+                        RemoteNewChatDraftButton(workspaceID: workspace.workspaceID, action: onNewSession)
+                            .padding(.horizontal, 5)
+                    }
+                    ForEach(matches) { row in
                         Button { onSelectChat(row.item) } label: {
                             MobileSessionDrawerRow(row: row, isSelected: selectedSessionID == row.id)
                         }
                         .buttonStyle(.plain)
                     }
 
+                    if matches.isEmpty, !query.isEmpty {
+                        Text("No matches").font(.footnote).foregroundStyle(.secondary)
+                    }
                     RemoteHistoryFooter(phase: historyPhase, hasWorkspace: selectedWorkspace != nil, isEmpty: rows.isEmpty)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .id(selectedWorkspace?.workspaceID)
+            .onChange(of: selectedWorkspace?.workspaceID) { _, _ in search = "" }
 
-            Spacer(minLength: 16)
-            RemoteNavigationFooter(onSettings: onSettings)
+            if !searchFocused {
+                Spacer(minLength: 0)
+                RemoteNavigationFooter(onSettings: onSettings)
+            }
         }
-        .padding(.top, 12)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 14)
+        .padding(.top, 4)
+        .padding(.horizontal, 10)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(.regularMaterial)
-        .overlay(alignment: .trailing) { Rectangle().fill(.quaternary).frame(width: 1) }
         .shadow(color: .black.opacity(0.18), radius: 24, x: 10, y: 0)
     }
 }
@@ -781,10 +803,10 @@ struct RemoteConnectionDetailsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
                 Text(model.snapshot?.desktop.displayName ?? "Paired Mac")
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 12)
                 Button("Done") { dismiss() }
@@ -800,8 +822,8 @@ struct RemoteConnectionDetailsView: View {
                     .buttonStyle(.borderedProminent)
             }
         }
-        .font(.subheadline)
-        .padding(20)
+        .font(.footnote)
+        .padding(10)
         .frame(idealWidth: 300)
     }
 }
@@ -819,6 +841,7 @@ private struct RemoteWorkspacePicker: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: RemoteAppModel
     @State private var searchText = ""
+    @FocusState private var projectSearchFocused: Bool
     @State private var errorMessage: String?
     let workspaces: [RemoteWorkspaceSummary]
     let selectedWorkspaceID: String?
@@ -834,22 +857,30 @@ private struct RemoteWorkspacePicker: View {
                 if !openRows.isEmpty {
                     Section("Open") {
                         ForEach(openRows, content: workspacePickerRow)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 10))
                     }
                 }
                 if !otherRows.isEmpty {
                     Section("Other Projects") {
                         ForEach(otherRows, content: workspacePickerRow)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 10))
                     }
                 }
             }
             .listStyle(.plain)
+            .remoteCompactList()
             .navigationTitle("Projects")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(
-                text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search projects"
-            )
+            .safeAreaInset(edge: .top, spacing: 0) {
+                RemoteSearchField(title: "Search projects", text: $searchText, focus: $projectSearchFocused) {
+                    projectSearchFocused = false
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(.background)
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -858,9 +889,9 @@ private struct RemoteWorkspacePicker: View {
             .overlay {
                 if rows.isEmpty {
                     if query.isEmpty {
-                        ContentUnavailableView("No Projects", systemImage: "folder")
+                        Label("No projects", systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        ContentUnavailableView.search(text: query)
+                        Text("No matches").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -870,8 +901,8 @@ private struct RemoteWorkspacePicker: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(.bar)
+                        .padding(7)
+                        .background(.background)
                 }
             }
         }
@@ -924,7 +955,7 @@ private struct RemoteWorkspacePicker: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(workspace.name)
-                            .font(.body)
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(nil)
                             .fixedSize(horizontal: false, vertical: true)
@@ -992,12 +1023,14 @@ private struct MobileSessionDrawerRow: View {
         HStack(spacing: 8) {
             RemoteSessionStatusPlate(row: row)
             Text(row.item.title)
-                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                .font(.footnote.weight(isSelected ? .semibold : .medium))
                 .lineLimit(1)
+            Spacer(minLength: 0)
+            RemoteDraftIndicator(item: row.item)
         }
-        .padding(.leading, CGFloat(min(row.depth, 5)) * 12)
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .padding(.leading, CGFloat(min(row.depth, 5)) * 8)
+        .padding(.horizontal, 5)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .background(isSelected ? Color.remoteWarmOrange.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)

@@ -579,6 +579,9 @@ final class RemoteSessionNavigationProjectionTests: XCTestCase {
         XCTAssertTrue(row.matches("CAFE"))
         XCTAssertTrue(row.matches("checks"))
         XCTAssertTrue(row.matches("previous"))
+        XCTAssertTrue(row.matches("  previous    review  "))
+        XCTAssertTrue(row.matches("checks CAFE"))
+        XCTAssertFalse(row.matches("checks unrelated"))
         XCTAssertFalse(row.matches("no match"))
     }
 

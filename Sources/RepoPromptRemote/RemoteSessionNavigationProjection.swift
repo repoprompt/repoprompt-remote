@@ -152,9 +152,11 @@ struct RemoteSessionNavigationRow: Identifiable, Equatable {
     var id: UUID { item.id }
 
     func matches(_ query: String) -> Bool {
-        query.isEmpty || item.title.localizedStandardContains(query)
-            || item.detail?.localizedStandardContains(query) == true
-            || item.preview?.localizedStandardContains(query) == true
+        query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            item.title.localizedStandardContains(word)
+                || item.detail?.localizedStandardContains(word) == true
+                || item.preview?.localizedStandardContains(word) == true
+        }
     }
 }
 

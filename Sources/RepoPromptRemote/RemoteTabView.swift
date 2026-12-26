@@ -16,8 +16,8 @@ struct RemoteErrorBanner: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Color.remoteFailure)
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
             .shadow(radius: 4, y: 2)
             .transition(.move(edge: .top).combined(with: .opacity))
@@ -31,7 +31,7 @@ struct PermissionsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            RemoteCompactList {
                 Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(RemoteAppearance.allCases) { option in
@@ -138,6 +138,7 @@ struct PermissionsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

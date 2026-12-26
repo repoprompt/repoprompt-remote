@@ -496,6 +496,137 @@ final class RemoteIrohFoundationTests: XCTestCase {
     }
 
     @MainActor
+    func testNewChatKeepsTheChosenModelAndSendsTheDraftOnlyOnce() async throws {
+        let gateway = RecoveryTransport()
+        let selected = RemoteAgentSelection(agentID: "cli", modelID: "fast", reasoningEffort: "high")
+        gateway.snapshotOverride = .init(
+            desktop: .init(instanceID: "desktop", displayName: "Mac", appVersion: "test", isAvailable: true),
+            connection: .init(state: .connected), authorization: .init(defaultLevel: .control),
+            agentCatalog: [
+                .init(id: "cli", displayName: "CLI", isAvailable: true, modelDescriptors: [
+                    .init(id: "fast", displayName: "Fast", reasoningEfforts: [.init(id: "high", displayName: "High")])
+                ])
+            ],
+            agentCatalogMetadata: .init(supportsStartSelection: true)
+        )
+        var requests: [RemoteCommandRequest] = []
+        gateway.onCommand = { request in
+            requests.append(request)
+            return .init(commandID: request.commandID, accepted: true)
+        }
+        let model = await connectedComposerModel(gateway)
+        defer { model.disconnect() }
+        let draft = model.composerDrafts.draft(workspaceID: "A")
+        draft.selection = selected
+        draft.message = "  Review this  "
+        draft.interviewFirst = true
+        draft.workflowID = "removed"
+        let other = model.composerDrafts.draft(workspaceID: "B")
+        other.message = "Other workspace"
+        model.sendDraft(draft, runState: nil)
+        model.sendDraft(draft, runState: nil)
+        XCTAssertNotNil(draft.pendingSendID)
+        await waitForRecovery { draft.pendingSendID == nil }
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.operation, .startRun)
+        XCTAssertEqual(request.workspaceID, "A")
+        XCTAssertEqual(request.agentID, selected.agentID)
+        XCTAssertEqual(request.modelID, selected.modelID)
+        XCTAssertEqual(request.reasoningEffort, "high")
+        XCTAssertEqual(request.message, "Review this")
+        XCTAssertEqual(request.interviewFirst, true)
+        XCTAssertNil(request.workflowID)
+        XCTAssertFalse(draft.hasContent)
+        XCTAssertEqual(other.message, "Other workspace")
+    }
+
+    @MainActor
+    func testExistingChatOnlyRemembersTheModelConfirmedByTheMac() async {
+        let session = UUID()
+        let gateway = RecoveryTransport()
+        let resolved = RemoteAgentSelection(agentID: "cli", modelID: "resolved")
+        gateway.onCommand = { request in
+            XCTAssertEqual(request.operation, .configureSession)
+            XCTAssertEqual(request.sessionID, session)
+            return .init(
+                commandID: request.commandID, accepted: request.modelID == "alias",
+                resolvedSelection: resolved
+            )
+        }
+        let model = await connectedComposerModel(gateway)
+        defer { model.disconnect() }
+        let draft = model.composerDrafts.draft(workspaceID: "A", sessionID: session)
+        draft.message = "Keep typing"
+        draft.pendingConfigurationID = model.configureSession(
+            sessionID: session, workspaceID: "A", agentID: "cli", modelID: "unavailable"
+        )
+        await waitForRecovery { draft.pendingConfigurationID == nil }
+        XCTAssertTrue(model.modelShortcuts.recent.isEmpty)
+        XCTAssertNil(model.selectionOverridesBySessionID[session])
+        draft.pendingConfigurationID = model.configureSession(
+            sessionID: session, workspaceID: "A", agentID: "cli", modelID: "alias"
+        )
+        await waitForRecovery { draft.pendingConfigurationID == nil }
+        XCTAssertEqual(model.modelShortcuts.recent, [RemoteModelID(agentID: "cli", modelID: "resolved")])
+        XCTAssertEqual(model.selectionOverridesBySessionID[session], resolved)
+        XCTAssertEqual(draft.message, "Keep typing")
+    }
+
+    @MainActor
+    func testOfflineDraftsRequireManualSendAndUnpairClearsLocalChoices() async {
+        let gateway = RecoveryTransport()
+        var requests: [RemoteCommandRequest] = []
+        gateway.onCommand = { request in
+            requests.append(request)
+            return .init(commandID: request.commandID, accepted: false)
+        }
+        let model = await connectedComposerModel(gateway)
+        model.disconnect()
+        XCTAssertTrue(model.canDraftChat)
+        XCTAssertFalse(model.canControlChat)
+        let draft = model.composerDrafts.draft(workspaceID: "A", sessionID: UUID())
+        draft.message = "Unsent"
+        model.sendDraft(draft, runState: .completed)
+        XCTAssertNil(draft.pendingSendID)
+        model.retryConnection()
+        // Even a successful first connection reserves a two-second interval between dials.
+        await waitForRecovery(timeout: .seconds(4)) { model.connectionState == .connected }
+        XCTAssertTrue(requests.isEmpty)
+        model.sendDraft(draft, runState: .completed)
+        await waitForRecovery { draft.pendingSendID == nil }
+        XCTAssertEqual(requests.map(\.operation), [.resume])
+        XCTAssertEqual(requests.first?.sessionID, draft.key.sessionID)
+        XCTAssertEqual(draft.message, "Unsent")
+        let choice = RemoteModelID(agentID: "cli", modelID: "fast")
+        model.modelShortcuts.toggleFavorite(choice)
+        model.modelShortcuts.remember(choice)
+        model.unpair()
+        XCTAssertFalse(model.canDraftChat)
+        XCTAssertFalse(draft.hasContent)
+        XCTAssertTrue(model.composerDrafts.indicators.isEmpty)
+        XCTAssertTrue(model.modelShortcuts.favorites.isEmpty)
+        XCTAssertTrue(model.modelShortcuts.recent.isEmpty)
+    }
+
+    @MainActor
+    private func connectedComposerModel(_ gateway: RecoveryTransport) async -> RemoteAppModel {
+        if gateway.snapshotOverride == nil {
+            gateway.snapshotOverride = .init(
+                desktop: .init(instanceID: "desktop", displayName: "Mac", appVersion: "test", isAvailable: true),
+                connection: .init(state: .connected), authorization: .init(defaultLevel: .control)
+            )
+        }
+        let store = RecoveryStore(record: .paired(recoveryCredential(for: recoveryAttempt())))
+        let model = recoveryModel(store: store, factory: .init(
+            prepare: { _, _, _, _, _ in throw RecoveryFault.unexpectedPrepare },
+            open: { _, _, _, _ in gateway }
+        ))
+        await waitForRecovery { model.connectionState == .connected }
+        return model
+    }
+
+    @MainActor
     private func waitForRecovery(
         timeout: Duration = .seconds(1), until condition: () -> Bool
     ) async {
@@ -515,7 +646,7 @@ final class RemoteIrohFoundationTests: XCTestCase {
                 generate: { Data(repeating: 1, count: 32) }
             ),
             connectionFactory: factory,
-            monitorNetwork: false, reconnectHistoryDefaults: nil
+            monitorNetwork: false, modelShortcutDefaults: nil, reconnectHistoryDefaults: nil
         )
     }
 
@@ -795,6 +926,8 @@ private final class RecoveryStore: RemoteCredentialStoring {
 }
 
 private final class RecoveryTransport: RemoteConnectionCandidate {
+    var snapshotOverride: RemoteSnapshot?
+    var onCommand: ((RemoteCommandRequest) -> RemoteCommandResponse)?
     private(set) var confirmations: [UUID] = []
     var onConfirm: ((UUID) throws -> Void)?
     var syncFailure: Error?
@@ -824,7 +957,7 @@ private final class RecoveryTransport: RemoteConnectionCandidate {
     }
 
     func snapshot() async throws -> RemoteSnapshot {
-        .init(
+        snapshotOverride ?? .init(
             desktop: .init(instanceID: "desktop", displayName: "Mac", appVersion: "test", isAvailable: true),
             connection: .init(state: .connected), authorization: .init(), eventCursor: 0
         )
@@ -847,7 +980,10 @@ private final class RecoveryTransport: RemoteConnectionCandidate {
     func agents() async throws -> [RemoteAgentDescriptor] { [] }
     func workflows() async throws -> [RemoteWorkflowDescriptor] { [] }
     func contextBuilder(_ request: RemoteCommandRequest) async throws -> RemoteCommandResponse { try await command(request) }
-    func command(_ request: RemoteCommandRequest) async throws -> RemoteCommandResponse { throw RecoveryFault.disconnected }
+    func command(_ request: RemoteCommandRequest) async throws -> RemoteCommandResponse {
+        guard let onCommand else { throw RecoveryFault.disconnected }
+        return onCommand(request)
+    }
     func history(_ request: RemoteHistoryRPCRequest) async throws -> RemoteHistoryPage { throw RecoveryFault.disconnected }
     func imageAttachment(_ request: RemoteImageAttachmentRequest) async throws -> RemoteImageAttachmentChunk {
         throw RecoveryFault.disconnected

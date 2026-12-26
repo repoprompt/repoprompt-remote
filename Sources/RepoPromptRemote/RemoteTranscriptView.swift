@@ -120,7 +120,7 @@ private struct RemoteTranscriptScrollMetrics: Equatable {
 }
 
 struct RemoteChatView: View {
-    private static let transcriptBottomSpacing = RemoteChatComposer.transcriptFadeHeight + 8
+    private static let transcriptBottomSpacing = RemoteChatComposer.transcriptFadeHeight + 3
 
     @EnvironmentObject private var model: RemoteAppModel
 
@@ -187,7 +187,7 @@ struct RemoteChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             trackScrolling(ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 8) {
                     olderPageControl(proxy: proxy)
 
                     if items.isEmpty {
@@ -224,8 +224,8 @@ struct RemoteChatView: View {
                         .accessibilityHidden(true)
                         .id("transcript-bottom")
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
+                .padding(.horizontal, 10)
+                .padding(.top, 5)
                 .frame(maxWidth: RemoteConversationLayout.maxWidth)
                 .frame(maxWidth: .infinity)
             }, proxy: proxy)
@@ -265,7 +265,10 @@ struct RemoteChatView: View {
                             }
                         }
 
-                    RemoteChatComposer(workspaceID: workspaceID, destination: .session(sessionID, runState))
+                    RemoteChatComposer(
+                        draft: model.composerDrafts.draft(workspaceID: workspaceID, sessionID: sessionID),
+                        runState: runState
+                    )
                 }
                 .background {
                     if #unavailable(iOS 18.0) {
@@ -418,7 +421,7 @@ struct RemoteChatView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder
@@ -495,9 +498,9 @@ private struct RemoteNarrativeRow: View {
     private var isPreamble: Bool { semantic == .assistantPreamble }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 5) {
             if isUser { Spacer(minLength: 36) }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 2) {
                 if isUser || isSummary {
                     HStack(spacing: 6) {
                         if isSummary {
@@ -516,8 +519,8 @@ private struct RemoteNarrativeRow: View {
                         markdown: text,
                         textColor: isPreamble ? .secondaryLabel : .label
                     )
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, isUser ? 9 : 1)
+                    .padding(.vertical, isUser ? 6 : 1)
                     .background(
                         isUser ? Color.remoteUserBubble : Color.remoteChatBackground,
                         in: RoundedRectangle(cornerRadius: transcriptBubbleRadius, style: .continuous)
@@ -723,7 +726,7 @@ private struct RemoteFullImageViewer: View {
 
 struct RemoteMarkdownText: View {
     let markdown: String
-    var textStyle: UIFont.TextStyle = .subheadline
+    var textStyle: UIFont.TextStyle = .footnote
     var textColor: UIColor = .label
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -756,7 +759,7 @@ struct RemoteMarkdownText: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
                 switch section {
                 case let .prose(blocks):
@@ -777,18 +780,18 @@ struct RemoteMarkdownText: View {
             }
             switch block {
             case let .paragraph(content):
-                appendInline(content, font: font, spacing: 10, to: text)
+                appendInline(content, font: font, spacing: 5, to: text)
             case let .heading(level, content):
                 let headingStyle: UIFont.TextStyle = switch level {
-                case 1: .title2
-                case 2: .title3
-                case 3: .headline
+                case 1: .headline
+                case 2: .callout
+                case 3: .subheadline
                 default: .subheadline
                 }
                 let heading = UIFont.preferredFont(forTextStyle: headingStyle, compatibleWith: traits)
                 appendInline(
                     content, font: RemoteSelectableText.styled(heading, traits: .traitBold),
-                    spacing: 10, headingLevel: level, to: text
+                    spacing: 5, headingLevel: level, to: text
                 )
             case let .list(items):
                 for (index, item) in items.enumerated() {
@@ -799,7 +802,7 @@ struct RemoteMarkdownText: View {
                     }
                     appendInline(
                         "\(marker)\t\(item.text)", font: font,
-                        spacing: index == items.count - 1 ? 10 : 5,
+                        spacing: index == items.count - 1 ? 5 : 2,
                         listIndent: CGFloat(item.depth) * 16, to: text
                     )
                 }
@@ -857,13 +860,12 @@ struct RemoteMarkdownText: View {
             RemoteCodeBlock(language: language, code: code)
         case let .table(table):
             ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
                     GridRow {
                         ForEach(Array(table.header.enumerated()), id: \.offset) { _, cell in
                             inline(cell, bold: true, wraps: false)
                         }
                     }
-                    Divider().gridCellUnsizedAxes(.horizontal)
                     ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
@@ -874,7 +876,7 @@ struct RemoteMarkdownText: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(10)
+            .padding(6)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
         case let .image(alt, url):
             RemoteMarkdownImage(alt: alt, url: url)
@@ -919,7 +921,7 @@ private struct RemoteCodeBlock: View {
                 )
             }
         }
-        .padding(10)
+        .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
         .onChange(of: code) { _, _ in copied = false }
@@ -1123,7 +1125,7 @@ private struct RemoteRunNotice: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 5) {
             if isWorking {
                 ProgressView().controlSize(.small).tint(Color.remoteWarmOrange)
             } else {
@@ -1215,11 +1217,11 @@ private struct RemoteActivityGroupView: View {
                 if let singleTool { onToggleDetails(singleTool) }
                 else { onToggleGroup() }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 6) {
                     Image(systemName: icon)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(accent)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 20, height: 20)
                         .background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.footnote.weight(.semibold))
@@ -1262,7 +1264,7 @@ private struct RemoteActivityGroupView: View {
                         }
                     }
                 }
-                .padding(10)
+                .padding(6)
             }
             .buttonStyle(.plain)
             .disabled(singleTool.map { !$0.canExpandToolDetails } ?? false)
@@ -1271,11 +1273,11 @@ private struct RemoteActivityGroupView: View {
                 if expanded {
                     RemoteActivityDetailsView(item: singleTool, onLoadDetails: { onLoadDetails(singleTool) })
                         .padding(.horizontal, 10)
-                        .padding(.bottom, 10)
+                        .padding(.bottom, 6)
                 }
                 RemoteTranscriptAttachments(sessionID: sessionID, item: singleTool)
             } else if expanded {
-                VStack(spacing: 8) {
+                VStack(spacing: 5) {
                     ForEach(items) { item in
                         RemoteActivityItemView(
                             sessionID: sessionID,
@@ -1287,13 +1289,10 @@ private struct RemoteActivityGroupView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .padding(.bottom, 6)
             }
         }
-        .background(accent.opacity(exceptional ? 0.075 : 0.045), in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(exceptional ? 0.28 : 0.12), lineWidth: 1)
-        }
+        .background(accent.opacity(exceptional ? 0.075 : 0.045), in: RoundedRectangle(cornerRadius: 9))
     }
 
 }
@@ -1316,7 +1315,7 @@ private struct RemoteActivityItemView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 5) {
                 if let state {
                     Image(systemName: state.icon)
                         .font(.caption.weight(.semibold))
@@ -1346,7 +1345,7 @@ private struct RemoteActivityItemView: View {
                 RemoteActivityDetailsView(item: item, onLoadDetails: onLoadDetails)
             }
         }
-        .padding(9)
+        .padding(6)
         .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
     }
 }
@@ -1392,7 +1391,7 @@ private struct RemoteToolDiffPreviewView: View {
     let summary: RemoteTranscriptDiffSummary?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             if let summary {
                 Text(RemoteTranscriptPresentation.diffSummaryText(summary))
                     .font(.caption.monospaced())
@@ -1430,9 +1429,9 @@ private struct RemoteRecordedQuestionDetails: View {
     let exchange: RemoteRecordedQuestionExchange
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
             if let title = exchange.title {
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).font(.footnote.weight(.semibold))
             }
             ForEach(exchange.questions.indices, id: \.self) { index in
                 let question = exchange.questions[index]
@@ -1491,7 +1490,7 @@ private struct RemoteToolDetails: View {
     let summaryOnly: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             if showsSummary, let summary = detail.summaryText {
                 RemoteMarkdownText(markdown: summary, textStyle: .caption1)
             }
@@ -1533,41 +1532,15 @@ private struct RemoteToolDetails: View {
     }
 }
 
-extension View {
-    func remoteChatComposer(workspaceID: String, destination: RemoteChatComposer.Destination) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 0) {
-            RemoteChatComposer(workspaceID: workspaceID, destination: destination)
-        }
-    }
-}
-
 struct RemoteChatComposer: View {
-    fileprivate static let buttonHeight: CGFloat = 33
-    fileprivate static let transcriptFadeHeight: CGFloat = 22
-
-    enum Destination {
-        case newChat(workflowID: String?, interviewFirst: Bool)
-        case session(UUID, RemoteRunState)
-    }
+    fileprivate static let transcriptFadeHeight: CGFloat = 10
 
     @EnvironmentObject private var model: RemoteAppModel
-    let workspaceID: String
-    let destination: Destination
-
+    @Bindable var draft: RemoteComposerDraft
+    let runState: RemoteRunState?
     @FocusState private var isInputFocused: Bool
-    @State private var message = ""
-    @StateObject private var attachments = RemoteAttachmentDraft()
-    @State private var pendingSend: (id: UUID, draft: String)?
-    @State private var pendingCancelID: UUID?
-    @State private var pendingConfigurationID: UUID?
-    @State private var draftSelection: RemoteAgentSelection?
 
-    private var pendingCommandID: UUID? { pendingSend?.id }
-
-    private var sessionID: UUID? {
-        guard case let .session(id, _) = destination else { return nil }
-        return id
-    }
+    private var sessionID: UUID? { draft.key.sessionID }
 
     private var session: SessionRow? {
         guard let sessionID else { return nil }
@@ -1575,20 +1548,18 @@ struct RemoteChatComposer: View {
     }
 
     private var policy: RemoteComposerPolicy {
-        switch destination {
-        case .newChat: .newChat
-        case let .session(_, runState): .resolve(runState: runState, pendingInteraction: session?.pendingInteraction)
-        }
+        guard let runState else { return .newChat }
+        return .resolve(runState: runState, pendingInteraction: session?.pendingInteraction)
     }
 
     private var canSend: Bool {
-        let hasText = !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return model.canControlChat && policy.primaryOperation != nil
-            && (hasText || !attachments.files.isEmpty)
-            && (attachments.files.isEmpty || (policy.canAttach && model.canSendAttachments))
-            && !attachments.isLoading
-            && pendingCommandID == nil
-            && pendingConfigurationID == nil
+            && (hasText || !draft.files.isEmpty)
+            && (draft.files.isEmpty || (policy.canAttach && model.canSendAttachments))
+            && !draft.isLoading
+            && draft.pendingSendID == nil
+            && draft.pendingConfigurationID == nil
     }
 
     private var savedConfiguration: RemoteChatConfiguration? {
@@ -1613,84 +1584,49 @@ struct RemoteChatComposer: View {
             }
             return savedConfiguration?.selection
         }
-        return RemoteLaunchSelection.resolve(
-            draft: draftSelection,
-            desktopDefault: model.agentCatalogMetadata?.defaultSelection,
-            agents: model.agentCatalog
-        )
+        return model.launchSelection(for: draft)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 1) {
             if policy.isInteractionBlocking {
                 Label("Respond to the request above", systemImage: "arrow.up")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
 
-            if !attachments.files.isEmpty {
-                RemoteAttachmentDraftStrip(draft: attachments, isSending: pendingCommandID != nil)
+            if !model.canControlChat, model.canDraftChat {
+                Label("Offline. Reconnect to send.", systemImage: "wifi.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
-            TextField("Send a Message...", text: $message, prompt: Text(""), axis: .vertical)
+            if !draft.files.isEmpty {
+                RemoteAttachmentDraftStrip(draft: draft, isSending: draft.pendingSendID != nil)
+            }
+
+            TextField("Send a Message...", text: $draft.message, prompt: Text(""), axis: .vertical)
                 .lineLimit(1...7)
                 .textFieldStyle(.plain)
-                .font(.body)
+                .font(.footnote)
                 .multilineTextAlignment(.leading)
                 .focused($isInputFocused)
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-                .remoteInputPrompt("Send a Message...", isEmpty: message.isEmpty)
+                .remoteInputPrompt("Send a Message...", isEmpty: draft.message.isEmpty)
                 .submitLabel(.send)
+                .padding(.horizontal, 4)
                 .onSubmit(send)
-                .disabled(!model.canControlChat || policy.primaryOperation == nil)
+                .disabled(!model.canDraftChat || policy.primaryOperation == nil)
 
-            HStack(spacing: 5) {
-                RemoteAttachmentPicker(
-                    draft: attachments,
-                    buttonHeight: Self.buttonHeight,
-                    isEnabled: policy.canAttach && model.canSendAttachments && pendingCommandID == nil,
-                    onError: model.presentError
-                )
-
-                selectionBar
-
-                Spacer(minLength: 0)
-
-                if let sessionID, policy.canCancel && model.canControlChat {
-                    Button {
-                        guard pendingCancelID == nil else { return }
-                        pendingCancelID = model.cancel(sessionID: sessionID, workspaceID: workspaceID)
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.remoteFailure)
-                            .frame(width: 30, height: Self.buttonHeight)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(pendingCancelID != nil)
-                    .accessibilityLabel("Cancel run")
-                }
-
-                Button(action: send) {
-                    Image(systemName: "arrow.up")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(canSend ? Color.black : Color.secondary)
-                        .frame(width: Self.buttonHeight, height: Self.buttonHeight)
-                        .background(canSend ? Color.remoteOrangeFill : Color.primary.opacity(0.09), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityLabel(policy.canCancel ? policy.primaryLabel : "Send")
-            }
+            RemoteComposerControls(
+                draft: draft, selection: selection, controls: configurationControls,
+                policy: policy, canSend: canSend, send: send
+            )
         }
-        .padding(EdgeInsets(top: 14, leading: 10, bottom: 10, trailing: 10))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
-        .overlay {
-            RoundedRectangle(cornerRadius: 15).strokeBorder(.quaternary, lineWidth: 1)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3)
+        .padding(EdgeInsets(top: 6, leading: 6, bottom: 1, trailing: 6))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
         .frame(maxWidth: RemoteConversationLayout.maxWidth)
         .frame(maxWidth: .infinity)
         .background {
@@ -1714,145 +1650,61 @@ struct RemoteChatComposer: View {
                 Color.remoteChatBackground.ignoresSafeArea(.container, edges: .bottom)
             }
         }
-        .onChange(of: model.commandActivity) { _, activity in
-            if let pendingSend, let completion = activity.completion(for: pendingSend.id) {
-                self.pendingSend = nil
-                if completion.outcome == .accepted {
-                    if message == pendingSend.draft { message = "" }
-                    attachments.clear()
-                }
-            }
-            if activity.completion(for: pendingCancelID) != nil { pendingCancelID = nil }
-            if activity.completion(for: pendingConfigurationID) != nil { pendingConfigurationID = nil }
-        }
-    }
-
-    private var selectionBar: some View {
-        let controls = configurationControls
-        let selection = self.selection
-        let supported = sessionID == nil && model.agentCatalogMetadata?.supportsStartSelection == true
-        let locksSession = sessionID != nil && policy.canCancel
-        let isPending = pendingCommandID != nil || pendingConfigurationID != nil
-        let toolCatalog = model.agentCatalogMetadata?.toolCatalog
-        return RemoteAgentSelectionBar(
-            agents: model.agentCatalog,
-            selectedAgentID: selection?.agentID,
-            selectedModelID: selection?.modelID,
-            selectedReasoningEffortID: selection?.reasoningEffort,
-            allowedAgentIDs: controls.map { Set($0.agent.allowedValueIDs) },
-            allowedModelIDs: controls.map { Set($0.model.allowedValueIDs) },
-            allowedReasoningEffortIDs: controls.map { Set($0.reasoningEffort.allowedValueIDs) },
-            allowsAgentSwitch: supported || controls?.agent.isMutable == true,
-            isModelMutable: model.canControlChat && !locksSession && (controls?.model.isMutable ?? supported),
-            isEffortMutable: model.canControlChat && !locksSession && (controls?.reasoningEffort.isMutable ?? supported),
-            isPending: isPending,
-            toolCatalog: toolCatalog?.providerID == selection?.agentID ? toolCatalog : nil,
-            canEditTools: model.canControlChat,
-            onSelectModel: configureModel,
-            onSelectReasoningEffort: configureReasoningEffort,
-            onToggleTool: { setting, revision in
-                guard model.canControlChat, pendingConfigurationID == nil, pendingCommandID == nil else { return }
-                pendingConfigurationID = model.configureTool(
-                    workspaceID: workspaceID,
-                    sessionID: sessionID,
-                    settingID: setting.id,
-                    enabled: !setting.isEnabled,
-                    expectedRevision: revision
-                )
-            }
-        )
     }
 
     private func send() {
         guard canSend else { return }
-        let draft = message
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         isInputFocused = false
-        let commandID: UUID
-        switch destination {
-        case let .newChat(workflowID, interviewFirst):
-            let selection = model.agentCatalogMetadata?.supportsStartSelection == true ? self.selection : nil
-            commandID = model.startRun(
-                in: workspaceID,
-                message: trimmed,
-                workflowID: workflowID,
-                agentID: selection?.agentID,
-                modelID: selection?.modelID,
-                reasoningEffort: selection?.reasoningEffort,
-                interviewFirst: interviewFirst,
-                attachments: attachments.files
-            )
-        case let .session(sessionID, runState):
-            commandID = model.continueChat(
-                sessionID: sessionID,
-                workspaceID: workspaceID,
-                message: trimmed,
-                runState: runState,
-                attachments: attachments.files
-            )
-        }
-        pendingSend = (commandID, draft)
-    }
-
-    private func configureModel(agentID: String, modelID: String) {
-        guard model.canControlChat, pendingConfigurationID == nil, pendingCommandID == nil else { return }
-        if let sessionID {
-            pendingConfigurationID = model.configureSession(
-                sessionID: sessionID,
-                workspaceID: workspaceID,
-                agentID: agentID,
-                modelID: modelID
-            )
-        } else {
-            draftSelection = RemoteAgentSelection(agentID: agentID, modelID: modelID, reasoningEffort: nil)
-        }
-    }
-
-    private func configureReasoningEffort(_ reasoningEffortID: String) {
-        guard model.canControlChat, pendingConfigurationID == nil, pendingCommandID == nil else { return }
-        if let sessionID {
-            pendingConfigurationID = model.configureSession(
-                sessionID: sessionID,
-                workspaceID: workspaceID,
-                reasoningEffort: reasoningEffortID
-            )
-        } else if let selection {
-            draftSelection = RemoteAgentSelection(
-                agentID: selection.agentID,
-                modelID: selection.modelID,
-                reasoningEffort: reasoningEffortID
-            )
-        }
+        model.sendDraft(draft, runState: runState)
     }
 }
 
-private struct RemoteAgentSelectionBar: View {
-    let agents: [RemoteAgentDescriptor]
-    let selectedAgentID: String?
-    let selectedModelID: String?
-    let selectedReasoningEffortID: String?
-    let allowedAgentIDs: Set<String>?
-    let allowedModelIDs: Set<String>?
-    let allowedReasoningEffortIDs: Set<String>?
-    let allowsAgentSwitch: Bool
-    let isModelMutable: Bool
-    let isEffortMutable: Bool
-    let isPending: Bool
-    let toolCatalog: RemoteToolCatalog?
-    let canEditTools: Bool
-    let onSelectModel: (_ agentID: String, _ modelID: String) -> Void
-    let onSelectReasoningEffort: (_ reasoningEffortID: String) -> Void
-    let onToggleTool: (_ setting: RemoteToolSettingDescriptor, _ revision: Int) -> Void
+private struct RemoteComposerControls: View {
+    @EnvironmentObject private var model: RemoteAppModel
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var pickerMode: RemoteModelPicker.Mode?
+    @State private var catalogCache = RemoteModelCatalog.Cache()
 
-    @State private var showsModelPicker = false
+    let draft: RemoteComposerDraft
+    let selection: RemoteAgentSelection?
+    let controls: RemoteSessionConfigurationControls?
+    let policy: RemoteComposerPolicy
+    let canSend: Bool
+    let send: () -> Void
+
+    private var workspaceID: String { draft.key.workspaceID }
+    private var sessionID: UUID? { draft.key.sessionID }
+    private var isPending: Bool { draft.pendingSendID != nil || draft.pendingConfigurationID != nil }
+    private var supportsStartSelection: Bool {
+        sessionID == nil && model.agentCatalogMetadata?.supportsStartSelection == true
+    }
+    private var canChangeSelection: Bool { model.canControlChat && !isPending && !policy.canCancel }
+    private var buttonHeight: CGFloat { typeSize.isAccessibilitySize ? 36 : 28 }
+
+    private var modelAccess: RemoteModelAccess {
+        RemoteModelAccess(
+            currentAgentID: selection?.agentID, controls: controls,
+            supportsStartSelection: supportsStartSelection, isEnabled: canChangeSelection
+        )
+    }
+
     private var selectedModel: RemoteModelDescriptor? {
-        agents.first(where: { $0.id == selectedAgentID })?.modelDescriptors?.first(where: { $0.id == selectedModelID })
+        model.agentCatalog.first { $0.id == selection?.agentID }?.modelDescriptors?.first { $0.id == selection?.modelID }
+    }
+
+    private var toolCatalog: RemoteToolCatalog? {
+        guard let catalog = model.agentCatalogMetadata?.toolCatalog, catalog.providerID == selection?.agentID else {
+            return nil
+        }
+        return catalog
     }
 
     private var hasSelectableModel: Bool {
-        agents.contains { agent in
+        let access = modelAccess
+        return model.agentCatalog.contains { agent in
             agent.isAvailable && agent.modelDescriptors?.contains {
-                $0.isAvailable && canSelectModel($0.id, for: agent.id)
+                $0.isAvailable && access.allows($0.id, for: agent.id)
             } == true
         }
     }
@@ -1861,90 +1713,177 @@ private struct RemoteAgentSelectionBar: View {
         selectedModel?.reasoningEfforts ?? []
     }
 
-    private func canSelectModel(_ modelID: String, for agentID: String) -> Bool {
-        isModelMutable && !isPending
-            && (allowsAgentSwitch || agentID == selectedAgentID)
-            && (allowedAgentIDs?.contains(agentID) ?? true)
-            && (agentID != selectedAgentID || (allowedModelIDs?.contains(modelID) ?? true))
-    }
-
     private func canSelectEffort(_ effortID: String) -> Bool {
-        isEffortMutable && !isPending && (allowedReasoningEffortIDs?.contains(effortID) ?? true)
+        canChangeSelection && (controls?.reasoningEffort.isMutable ?? supportsStartSelection)
+            && (controls?.reasoningEffort.allowedValueIDs.contains(effortID) ?? true)
     }
 
     var body: some View {
-        HStack(spacing: 4) {
-            modelPickerButton
-            reasoningMenu.layoutPriority(1)
-            RemoteToolsButton(catalog: toolCatalog, isPending: isPending, canEdit: canEditTools, onToggle: onToggleTool)
-                .layoutPriority(1)
+        let separateModelRow = typeSize.isAccessibilitySize || (widthClass == .compact && policy.canCancel && toolCatalog != nil)
+        VStack(alignment: .leading, spacing: 2) {
+            if separateModelRow { modelPickerButton }
+            HStack(spacing: widthClass == .compact ? 0 : 3) {
+                RemoteAttachmentPicker(
+                    draft: draft,
+                    buttonHeight: buttonHeight,
+                    isEnabled: policy.canAttach && model.canSendAttachments && draft.pendingSendID == nil,
+                    onError: model.presentError
+                )
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+
+                if !separateModelRow { modelPickerButton }
+                if !effortOptions.isEmpty || selection?.reasoningEffort != nil {
+                    reasoningMenu.layoutPriority(1)
+                }
+                if let toolCatalog {
+                    RemoteToolsButton(
+                        catalog: toolCatalog, isPending: isPending, canEdit: model.canControlChat, onToggle: toggleTool
+                    )
+                    .layoutPriority(1)
+                }
+
+                // Give model names the remaining width before wrapping.
+                Spacer(minLength: 0).layoutPriority(-1)
+
+                if let sessionID, policy.canCancel && model.canControlChat {
+                    Button {
+                        guard draft.pendingCancelID == nil else { return }
+                        draft.pendingCancelID = model.cancel(sessionID: sessionID, workspaceID: workspaceID)
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.remoteFailure)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(draft.pendingCancelID != nil)
+                    .accessibilityLabel("Cancel run")
+                }
+
+                Button(action: send) {
+                    Group {
+                        if draft.pendingSendID != nil {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up")
+                        }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(canSend ? Color.black : Color.secondary)
+                    .frame(width: buttonHeight, height: buttonHeight)
+                    .background(canSend ? Color.remoteOrangeFill : Color.primary.opacity(0.09), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityLabel(draft.pendingSendID != nil ? "Sending" : policy.canCancel ? policy.primaryLabel : "Send")
+            }
         }
         .accessibilityElement(children: .contain)
     }
 
     private var modelPickerButton: some View {
         Button {
-            showsModelPicker = true
+            pickerMode = .browse
         } label: {
-            RemoteComposerControlLabel(title: modelLabel)
+            RemoteComposerControlLabel(title: modelLabel, lineLimit: typeSize.isAccessibilitySize ? 3 : 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Model")
         .accessibilityValue(modelLabel)
         .disabled(!hasSelectableModel)
-        .popover(isPresented: $showsModelPicker) {
-            modelPicker
+        .contextMenu {
+            ForEach(quickChoices) { choice in
+                Button {
+                    choose(choice.id)
+                } label: {
+                    Label(
+                        "\(choice.name) · \(choice.detail)",
+                        systemImage: model.modelShortcuts.favorites.contains(choice.id) ? "star.fill" : "clock"
+                    )
+                }
+            }
+            Button { pickerMode = .search } label: {
+                Label("Search models", systemImage: "magnifyingglass")
+            }
+        }
+        .popover(item: $pickerMode) { mode in
+            RemoteModelPicker(
+                mode: mode,
+                catalog: catalog,
+                current: currentID,
+                shortcuts: model.modelShortcuts,
+                onSelect: choose
+            )
+            .tint(Color.remoteWarmOrange)
         }
     }
 
-    private var modelPicker: some View {
-        NavigationStack {
-            List {
-                ForEach(agents.filter(\.isAvailable), id: \.id) { agent in
-                    Section(agent.displayName) {
-                        ForEach((agent.modelDescriptors ?? []).filter(\.isAvailable), id: \.id) { candidate in
-                            modelPickerRow(candidate, for: agent.id)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Model")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { showsModelPicker = false }
-                }
-            }
-        }
-        .frame(idealWidth: 400, idealHeight: 480)
-        .presentationCompactAdaptation(.sheet)
-        .presentationDetents([.medium, .large])
+    private var currentID: RemoteModelID? {
+        RemoteModelID(selection?.agentID, selection?.modelID)
     }
 
-    private func modelPickerRow(_ candidate: RemoteModelDescriptor, for agentID: String) -> some View {
-        Button {
-            onSelectModel(agentID, candidate.id)
-            showsModelPicker = false
-        } label: {
-            HStack {
-                Text(RemoteLaunchSelection.modelLabel(candidate.displayName))
-                Spacer()
-                if agentID == selectedAgentID, candidate.id == selectedModelID {
-                    Image(systemName: "checkmark")
-                }
-            }
+    private var catalog: RemoteModelCatalog {
+        catalogCache.catalog(agents: model.agentCatalog, access: modelAccess)
+    }
+
+    private var quickChoices: [RemoteModelCatalog.Choice] {
+        let shortcuts = model.modelShortcuts
+        guard !shortcuts.favorites.isEmpty || !shortcuts.recent.isEmpty else { return [] }
+        return catalog.quickAccess(current: currentID, favorites: shortcuts.favorites, recent: shortcuts.recent)
+            .filter { $0.id != currentID }
+    }
+
+    private func choose(_ id: RemoteModelID) {
+        guard id != currentID, catalog.contains(id) else { return }
+        if let sessionID {
+            draft.pendingConfigurationID = model.configureSession(
+                sessionID: sessionID, workspaceID: workspaceID, agentID: id.agentID, modelID: id.modelID
+            )
+        } else {
+            draft.selection = RemoteAgentSelection(agentID: id.agentID, modelID: id.modelID)
+            model.modelShortcuts.remember(id)
         }
-        .disabled(!canSelectModel(candidate.id, for: agentID))
+    }
+
+    private func toggleTool(_ setting: RemoteToolSettingDescriptor, revision: Int) {
+        guard model.canControlChat, !isPending else { return }
+        draft.pendingConfigurationID = model.configureTool(
+            workspaceID: workspaceID, sessionID: sessionID, settingID: setting.id,
+            enabled: !setting.isEnabled, expectedRevision: revision
+        )
+    }
+
+    private func configureReasoningEffort(_ reasoningEffortID: String) {
+        guard canSelectEffort(reasoningEffortID) else { return }
+        if let sessionID {
+            draft.pendingConfigurationID = model.configureSession(
+                sessionID: sessionID,
+                workspaceID: workspaceID,
+                reasoningEffort: reasoningEffortID
+            )
+        } else if let selection {
+            draft.selection = RemoteAgentSelection(
+                agentID: selection.agentID,
+                modelID: selection.modelID,
+                reasoningEffort: reasoningEffortID
+            )
+        }
     }
 
     private var reasoningMenu: some View {
         Menu {
             ForEach(effortOptions, id: \.id) { effort in
                 Button {
-                    onSelectReasoningEffort(effort.id)
+                    configureReasoningEffort(effort.id)
                 } label: {
                     HStack {
                         Text(effort.displayName)
-                        if effort.id == selectedReasoningEffortID {
+                        if effort.id == selection?.reasoningEffort {
                             Image(systemName: "checkmark")
                         }
                     }
@@ -1961,18 +1900,20 @@ private struct RemoteAgentSelectionBar: View {
     }
 
     private var modelLabel: String {
-        RemoteLaunchSelection.modelLabel(selectedModel?.displayName ?? selectedModelID ?? "Model")
+        RemoteLaunchSelection.modelLabel(selectedModel?.displayName ?? selection?.modelID ?? "Model")
     }
 
     private var effortLabel: String {
-        effortOptions.first(where: { $0.id == selectedReasoningEffortID })?.displayName
-            ?? selectedReasoningEffortID?.capitalized
+        effortOptions.first(where: { $0.id == selection?.reasoningEffort })?.displayName
+            ?? selection?.reasoningEffort?.capitalized
             ?? "Reasoning"
     }
 }
 
 private struct RemoteToolsButton: View {
-    let catalog: RemoteToolCatalog?
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let catalog: RemoteToolCatalog
     let isPending: Bool
     let canEdit: Bool
     let onToggle: (RemoteToolSettingDescriptor, Int) -> Void
@@ -1982,17 +1923,26 @@ private struct RemoteToolsButton: View {
         Button {
             presentedCatalog = catalog
         } label: {
-            RemoteComposerControlLabel(title: "Tools")
+            if widthClass == .compact || typeSize >= .xxLarge {
+                Image(systemName: "wrench.and.screwdriver")
+                    .font(.footnote.weight(.medium))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                RemoteComposerControlLabel(title: "Tools")
+            }
         }
         .buttonStyle(.plain)
-        .disabled(isPending || catalog == nil)
+        .accessibilityLabel("Tools")
+        .disabled(isPending)
         .popover(isPresented: Binding(
             get: { presentedCatalog != nil },
             set: { if !$0 { presentedCatalog = nil } }
         )) {
             if let snapshot = presentedCatalog {
                 NavigationStack {
-                    Form {
+                    RemoteCompactList {
                         ForEach(["tools", "mcp_servers"], id: \.self) { category in
                             let settings = snapshot.settings.filter { $0.category == category }
                             if !settings.isEmpty {
@@ -2015,13 +1965,14 @@ private struct RemoteToolsButton: View {
                         }
                     }
                     .navigationTitle("Codex Tools")
+                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Done") { presentedCatalog = nil }
                         }
                     }
                 }
-                .frame(idealWidth: 400, idealHeight: 480)
+                .frame(idealWidth: 354, idealHeight: 404)
                 .presentationCompactAdaptation(.sheet)
                 .presentationDetents([.medium, .large])
             }
@@ -2031,19 +1982,23 @@ private struct RemoteToolsButton: View {
 
 private struct RemoteComposerControlLabel: View {
     let title: String
+    var lineLimit: Int = 1
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Text(title)
-                .lineLimit(1)
+                .lineLimit(lineLimit)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color.primary)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(Color.remoteWarmOrange)
         }
-        .font(.subheadline.weight(.semibold))
-        .padding(.horizontal, 7)
-        .frame(minHeight: RemoteChatComposer.buttonHeight)
+        .font(.footnote.weight(.semibold))
+        .padding(.horizontal, 2)
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
         .transaction {
             $0.animation = nil

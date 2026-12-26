@@ -13,16 +13,14 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 8) {
             header
 
             if let scope {
                 Label(scope.name, systemImage: "folder")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary) }
+                    .foregroundStyle(.secondary)
             }
 
             switch voice.phase {
@@ -34,12 +32,12 @@ struct RemoteWorkspaceVoiceView: View {
                 endButton("Cancel")
             case .connected:
                 liveContent
-                HStack(spacing: 12) {
+                HStack(spacing: 6) {
                     Button {
                         voice.toggleMute()
                     } label: {
                         Image(systemName: voice.isMuted ? "mic.slash.fill" : "mic.fill")
-                            .font(.title3.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .frame(minWidth: 70, minHeight: 44)
                     }
                     .buttonStyle(.bordered)
@@ -50,17 +48,18 @@ struct RemoteWorkspaceVoiceView: View {
                 startContent(message: message, title: "Try again")
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 28)
-        .padding(.bottom, 20)
-        .presentationDetents(voice.phase == .connected ? [.fraction(0.68), .large] : [.medium, .large])
+        .font(.footnote)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .presentationDetents(voice.phase == .connected ? [.fraction(0.55), .large] : [.height(260), .large])
         .presentationDragIndicator(.visible)
     }
 
     private var header: some View {
         HStack {
             Text("Workspace Voice")
-                .font(.title2.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
@@ -76,7 +75,7 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     private func startContent(message: String, title: String) -> some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 8) {
             Spacer(minLength: 0)
             Text(unavailableReason ?? message)
                 .foregroundStyle(.secondary)
@@ -93,13 +92,13 @@ struct RemoteWorkspaceVoiceView: View {
         Button {
             voice.start(in: scope, model: model)
         } label: {
-            VStack(spacing: 10) {
+            VStack(spacing: 6) {
                 Image(systemName: "mic.fill")
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 21, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 72, height: 72)
+                    .frame(width: 48, height: 48)
                     .background(Color.remoteWarmOrange, in: Circle())
-                Text(title).font(.headline)
+                Text(title).font(.footnote.weight(.semibold))
             }
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
@@ -134,9 +133,9 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     private var liveContent: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             Image(systemName: "waveform")
-                .font(.system(size: 50, weight: .medium))
+                .font(.system(size: 32, weight: .medium))
                 .foregroundStyle(Color.remoteWarmOrange)
                 .accessibilityHidden(true)
             Text(activityLabel)
@@ -154,9 +153,9 @@ struct RemoteWorkspaceVoiceView: View {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(voice.transcript) { line in
                             Text(line.text)
-                                .font(.callout)
+                                .font(.footnote)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(11)
+                                .padding(7)
                                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                                 .accessibilityLabel("\(line.speaker == .user ? "You" : "Workspace Voice"), \(line.text)")
                                 .id(line.id)

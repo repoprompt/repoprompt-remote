@@ -103,9 +103,23 @@ For Simulator development, use **Copy pairing link** on the Mac and paste the `r
 
 Only one mobile device is paired at a time. Pairing a replacement device invalidates the previous credential; you can also revoke a lost device from the Mac.
 
+### Picking a model
+
+Tap the model name in the composer to see the models your Mac allows for this chat. Tap a provider to narrow the list, or search by name, ID or provider. For example, `63 east` finds `GPT-6.3 Astra East`. Tap a result to choose it, or press Return when there's just one match. On a hardware keyboard, **⌘F** focuses search in the picker.
+
+Tap a star to save a favorite. Press and hold the model name in the composer to switch to a favorite, pick a recent model or go straight to search. Favorites and recent choices stay on this device until you unpair.
+
+### Switching chats
+
+Search the iPhone drawer or iPad sidebar using words from a chat's title, activity or saved preview in any order. Press Return to open a single match.
+
+Switching chats keeps your unsent text and attachments in memory. Tap **Resume draft** to return to an unfinished chat with its model and workflow settings. Drafts are cleared when the app quits or you unpair. You can keep up to 100 MB of attachments across drafts, with a limit of 50 MB per message.
+
+If the connection drops, you can keep typing. Reconnect and tap Send when ready. Remote never sends a draft automatically.
+
 ### Working on iPad
 
-Use the sidebar to switch projects or search chats by title, activity or saved preview. Select a chat to see its transcript. Tap its title to inspect the run, agent, related sessions and Mac connection. The sidebar collapses when the window gets narrow.
+Use the sidebar to switch projects or select a chat to see its transcript. Tap its title to inspect the run, agent, related sessions and Mac connection. The sidebar collapses when the window gets narrow.
 
 With a hardware keyboard, use **⌘N** for a new session, **⌘Return** to send and **⌃⌘I** to toggle chat details in a wide window.
 
