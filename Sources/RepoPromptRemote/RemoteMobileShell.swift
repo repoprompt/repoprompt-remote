@@ -17,8 +17,12 @@ struct RemoteMobileShell: View {
     @Environment(\.horizontalSizeClass) private var widthClass
 
     @State private var navigation = RemoteNavigationCoordinator()
+    @State private var sessionFilter: RemoteSessionFilter = .all
+    @State private var treeStateByWorkspace: [String: RemoteSessionTreeState] = [:]
+    @State private var sidebarSearchQuery = ""
     @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
     @AppStorage("RepoPromptRemote.selectedWorkspaceID") private var selectedWorkspaceID: String?
+    @AppStorage(RemoteSessionSortOrder.storageKey) private var sessionSortOrder: RemoteSessionSortOrder = .attentionFirst
 
     private var usesSplitView: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
@@ -36,9 +40,22 @@ struct RemoteMobileShell: View {
         return sessionStore.chatList(for: workspaceID)
     }
 
-    private var navigationRows: [RemoteSessionNavigationRow] {
-        guard let workspaceID = selectedWorkspace?.workspaceID else { return [] }
-        return sessionStore.navigationRows(for: workspaceID, selectedSessionID: navigation.selectedSessionID)
+    private var currentTreeState: RemoteSessionTreeState {
+        guard let workspaceID = selectedWorkspace?.workspaceID else { return RemoteSessionTreeState() }
+        return treeStateByWorkspace[workspaceID] ?? RemoteSessionTreeState()
+    }
+
+    private var navigationProjection: RemoteSessionNavigationProjectionResult {
+        guard let workspaceID = selectedWorkspace?.workspaceID else { return .empty }
+        return sessionStore.navigationProjection(
+            for: workspaceID,
+            selectedSessionID: navigation.selectedSessionID,
+            sortOrder: sessionSortOrder,
+            filter: sessionFilter,
+            treeState: currentTreeState,
+            searchQuery: sidebarSearchQuery,
+            collapseTreesByDefault: true
+        )
     }
 
     private var history: RemoteWorkspaceHistory? {
@@ -130,6 +147,7 @@ struct RemoteMobileShell: View {
             routePendingSessionIfResolvable()
         }
         .onChange(of: selectedWorkspace?.workspaceID, initial: true) { _, workspaceID in
+            sidebarSearchQuery = ""
             navigation.reconcileWorkflowLaunch(hasSelectedWorkspace: workspaceID != nil)
             model.selectHistoryWorkspace(workspaceID)
         }
@@ -149,6 +167,9 @@ struct RemoteMobileShell: View {
         }
         .onChange(of: visibleSessionID, initial: true) { _, sessionID in
             model.setVisibleSessionID(sessionID)
+        }
+        .onChange(of: navigation.selectedSessionID) { _, sessionID in
+            revealAncestorsIfNeeded(for: sessionID, workspaceID: selectedWorkspace?.workspaceID)
         }
         .onChange(of: detailsSession?.id) { _, id in
             navigation.reconcileDetailsSession(id)
@@ -197,10 +218,16 @@ struct RemoteMobileShell: View {
                 historyPhase: history?.phase,
                 hasMore: history?.hasMore == true,
                 isConnected: isConnected,
-                rows: navigationRows,
+                projection: navigationProjection,
                 selection: navigation.selectedSessionID,
+                sortOrder: $sessionSortOrder,
+                filter: $sessionFilter,
+                search: $sidebarSearchQuery,
                 registerSearchShortcut: navigation.activeSheet == nil,
                 onSelect: selectChat,
+                onToggleExpand: toggleTreeExpanded,
+                onExpandAll: expandAllTrees,
+                onCollapseAll: collapseAllTrees,
                 onNewSession: widthClass == .compact ? openWorkflowLaunch : nil,
                 onResumeDraft: navigation.showingWorkflowLaunch && widthClass == .regular ? nil : openWorkflowLaunch,
                 onRetryHistory: model.retryChatList,
@@ -252,6 +279,7 @@ struct RemoteMobileShell: View {
             .overlay {
                 RemoteNavigationDrawerOverlay(
                     drawerIsOpen: navigation.drawerIsOpen,
+                    allowsCloseGesture: navigation.activeSheet == nil,
                     drawerDragDistance: navigation.drawerDragDistance,
                     drawerCloseDragDistance: navigation.drawerCloseDragDistance,
                     selectedWorkspace: selectedWorkspace,
@@ -259,11 +287,17 @@ struct RemoteMobileShell: View {
                     historyPhase: history?.phase,
                     hasMore: history?.hasMore == true,
                     isConnected: isConnected,
-                    rows: navigationRows,
+                    projection: navigationProjection,
                     selectedSessionID: navigation.selectedSessionID,
+                    sortOrder: $sessionSortOrder,
+                    filter: $sessionFilter,
+                    search: $sidebarSearchQuery,
                     registerSearchShortcut: navigation.drawerIsOpen && navigation.activeSheet == nil,
                     onShowProjects: showProjects,
                     onSelectChat: selectChat,
+                    onToggleExpand: toggleTreeExpanded,
+                    onExpandAll: expandAllTrees,
+                    onCollapseAll: collapseAllTrees,
                     onNewSession: openWorkflowLaunch,
                     onRetryHistory: model.retryChatList,
                     onLoadMore: model.loadMoreChatList,
@@ -276,7 +310,13 @@ struct RemoteMobileShell: View {
                     onClose: { navigation.closeDrawer(reduceMotion: reduceMotion) },
                     onCloseDragChanged: { navigation.drawerCloseDragDistance = $0 },
                     onCloseDragEnded: { shouldClose in
-                        navigation.setDrawerOpen(!shouldClose, reduceMotion: reduceMotion)
+                        if shouldClose {
+                            navigation.setDrawerOpen(false, reduceMotion: reduceMotion)
+                        } else {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                                navigation.drawerCloseDragDistance = 0
+                            }
+                        }
                     },
                     drawerFocus: $drawerFocus
                 )
@@ -474,6 +514,7 @@ struct RemoteMobileShell: View {
     }
 
     private func routePendingSessionIfResolvable() {
+        let pendingBefore = notificationManager.pendingSessionID
         var workspaceID = selectedWorkspaceID
         navigation.routePendingSessionIfResolvable(
             connectionState: connectionSupervisor.connectionState,
@@ -485,6 +526,12 @@ struct RemoteMobileShell: View {
         )
         if selectedWorkspaceID != workspaceID {
             selectedWorkspaceID = workspaceID
+        }
+        if let pendingBefore, notificationManager.pendingSessionID == nil {
+            revealAncestorsIfNeeded(
+                for: pendingBefore,
+                workspaceID: workspaceID ?? selectedWorkspace?.workspaceID
+            )
         }
     }
 
@@ -540,6 +587,21 @@ struct RemoteMobileShell: View {
         if selectedWorkspaceID != currentID {
             selectedWorkspaceID = currentID
         }
+        revealAncestorsIfNeeded(
+            for: id,
+            workspaceID: currentID ?? selectedWorkspace?.workspaceID
+        )
+    }
+
+    private func revealAncestorsIfNeeded(for sessionID: UUID?, workspaceID: String?) {
+        guard let sessionID,
+              let workspaceID,
+              var state = treeStateByWorkspace[workspaceID],
+              !state.manuallyCollapsedNodeIDs.isEmpty
+        else { return }
+        let parentByID = sessionStore.parentByID(for: workspaceID)
+        guard state.revealAncestors(of: sessionID, parentByID: parentByID) else { return }
+        treeStateByWorkspace[workspaceID] = state
     }
 
     private func openWorkflowLaunch() {
@@ -548,6 +610,33 @@ struct RemoteMobileShell: View {
             usesSplitView: usesSplitView,
             reduceMotion: reduceMotion
         )
+    }
+
+    private func toggleTreeExpanded(_ row: RemoteSessionNavigationRow) {
+        guard row.canToggleExpansion, let workspaceID = selectedWorkspace?.workspaceID else { return }
+        var state = treeStateByWorkspace[workspaceID] ?? RemoteSessionTreeState()
+        state.toggleExpanded(row.id, isCurrentlyExpanded: !row.isCollapsed)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            treeStateByWorkspace[workspaceID] = state
+        }
+    }
+
+    private func expandAllTrees() {
+        guard let workspaceID = selectedWorkspace?.workspaceID else { return }
+        var state = treeStateByWorkspace[workspaceID] ?? RemoteSessionTreeState()
+        state.expandAll(parentIDs: navigationProjection.allParentIDs)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            treeStateByWorkspace[workspaceID] = state
+        }
+    }
+
+    private func collapseAllTrees() {
+        guard let workspaceID = selectedWorkspace?.workspaceID else { return }
+        var state = treeStateByWorkspace[workspaceID] ?? RemoteSessionTreeState()
+        state.collapseAll(parentIDs: navigationProjection.allParentIDs)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            treeStateByWorkspace[workspaceID] = state
+        }
     }
 }
 

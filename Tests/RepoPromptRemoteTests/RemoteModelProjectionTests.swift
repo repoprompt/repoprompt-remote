@@ -563,6 +563,22 @@ final class RemoteDrawerDragTests: XCTestCase {
         XCTAssertFalse(RemoteDrawerDrag.shouldOpen(distance: 60, verticalDistance: 8, velocity: 0, width: 350))
         XCTAssertFalse(RemoteDrawerDrag.shouldOpen(distance: 80, verticalDistance: 8, velocity: -250, width: 350))
     }
+
+    func testCloseRejectsShallowDiagonalAndShortDrags() {
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: -15, verticalDistance: 12, velocity: -400, width: 350))
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: -47, verticalDistance: 0, velocity: -1200, width: 350))
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: -80, verticalDistance: 50, velocity: -900, width: 350))
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: -100, verticalDistance: 10, velocity: -300, width: 350))
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: -65, verticalDistance: 10, velocity: 200, width: 350))
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: 120, verticalDistance: 0, velocity: -900, width: 350))
+        XCTAssertFalse(RemoteDrawerDrag.shouldClose(distance: -160, verticalDistance: 0, velocity: -900, width: 0))
+    }
+
+    func testCloseAcceptsDeliberateHorizontalDragAndFastFlick() {
+        XCTAssertTrue(RemoteDrawerDrag.shouldClose(distance: -140, verticalDistance: 10, velocity: -50, width: 350))
+        XCTAssertTrue(RemoteDrawerDrag.shouldClose(distance: -128, verticalDistance: 10, velocity: 0, width: 300))
+        XCTAssertTrue(RemoteDrawerDrag.shouldClose(distance: -60, verticalDistance: 10, velocity: -750, width: 350))
+    }
 }
 
 final class RemoteSessionNavigationProjectionTests: XCTestCase {
@@ -706,11 +722,532 @@ final class RemoteSessionNavigationProjectionTests: XCTestCase {
         XCTAssertEqual(RemoteSessionNavigationProjection.selectionID(current: selected, chatIDs: reordered.map(\.id), allowsInitialSelection: false), selected)
     }
 
-    private func chat(_ id: UUID, activity: Double = 0) -> RemoteChatListItem {
+    func testAttentionFirstGroupsNeedsAttentionRunningAndRecentWithUnseenFirst() {
+        let unseenFailed = uuid(40)
+        let seenWaiting = uuid(41)
+        let unseenNarrative = uuid(42)
+        let running = uuid(43)
+        let recentNew = uuid(44)
+        let recentOld = uuid(45)
+
+        let items = [
+            chat(unseenFailed, title: "Failed", activity: 10),
+            chat(seenWaiting, title: "Waiting", activity: 100),
+            chat(unseenNarrative, title: "Unread", activity: 50),
+            chat(running, title: "Working", activity: 90),
+            chat(recentNew, title: "Recent New", activity: 80),
+            chat(recentOld, title: "Recent Old", activity: 20)
+        ]
+        let sessions = [
+            session(unseenFailed, state: .failed, updated: 10),
+            session(seenWaiting, state: .waitingForInput, updated: 100),
+            session(unseenNarrative, state: .idle, updated: 50),
+            session(running, state: .working, updated: 90),
+            session(recentNew, state: .completed, updated: 80),
+            session(recentOld, state: .idle, updated: 20)
+        ]
+        let unseen = [
+            unseenFailed: RemoteSessionUnseenState(attentionRunState: .failed),
+            unseenNarrative: RemoteSessionUnseenState(hasUnreadNarrative: true)
+        ]
+
+        let result = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: unseen,
+            sortOrder: .attentionFirst
+        )
+
+        XCTAssertEqual(
+            result.rows.map(\.id),
+            [unseenNarrative, unseenFailed, seenWaiting, running, recentNew, recentOld]
+        )
+        XCTAssertEqual(
+            result.sections.map(\.section),
+            [.needsAttention, .running, .recent]
+        )
+        XCTAssertEqual(result.sections.map(\.rootCount), [3, 1, 2])
+    }
+
+    func testMostRecentOldestFirstTitleAscendingAndStatusSortOrders() {
+        let attention = uuid(50)
+        let running = uuid(51)
+        let completed = uuid(52)
+        let idle = uuid(53)
+
+        let items = [
+            chat(attention, title: "Chat 10", activity: 20),
+            chat(running, title: "Beta", activity: 40),
+            chat(completed, title: "Chat 2", activity: 30),
+            chat(idle, title: "Alpha", activity: 10)
+        ]
+        let sessions = [
+            session(attention, state: .blocked, updated: 20),
+            session(running, state: .opening, updated: 40),
+            session(completed, state: .completed, updated: 30),
+            session(idle, state: .cancelled, updated: 10)
+        ]
+
+        let mostRecent = RemoteSessionNavigationProjection.project(
+            items: items, sessions: sessions, selectedSessionID: nil, unseenBySessionID: [:],
+            sortOrder: .mostRecent
+        )
+        XCTAssertEqual(mostRecent.map(\.id), [running, completed, attention, idle])
+
+        let oldestFirst = RemoteSessionNavigationProjection.project(
+            items: items, sessions: sessions, selectedSessionID: nil, unseenBySessionID: [:],
+            sortOrder: .oldestFirst
+        )
+        XCTAssertEqual(oldestFirst.map(\.id), [idle, attention, completed, running])
+
+        let titleAscending = RemoteSessionNavigationProjection.project(
+            items: items, sessions: sessions, selectedSessionID: nil, unseenBySessionID: [:],
+            sortOrder: .titleAscending
+        )
+        XCTAssertEqual(titleAscending.map(\.id), [idle, running, completed, attention])
+
+        let byStatus = RemoteSessionNavigationProjection.projectResult(
+            items: items, sessions: sessions, selectedSessionID: nil, unseenBySessionID: [:],
+            sortOrder: .status
+        )
+        XCTAssertEqual(byStatus.rows.map(\.id), [attention, running, completed, idle])
+        XCTAssertEqual(byStatus.sections.map(\.section), [.needsAttention, .running, .completed, .other])
+    }
+
+    func testActiveAndAttentionFilterKeepsActiveRootsAndActiveOrUnseenDescendants() {
+        let activeRoot = uuid(60)
+        let idleParentWithWorkingChild = uuid(61)
+        let workingChild = uuid(62)
+        let idleParentWithUnseenChild = uuid(63)
+        let unseenCompletedChild = uuid(64)
+        let completedRoot = uuid(65)
+        let idleRoot = uuid(66)
+
+        let items = [
+            chat(activeRoot, activity: 10),
+            chat(idleParentWithWorkingChild, activity: 20),
+            chat(workingChild, activity: 25),
+            chat(idleParentWithUnseenChild, activity: 30),
+            chat(unseenCompletedChild, activity: 35),
+            chat(completedRoot, activity: 40),
+            chat(idleRoot, activity: 50)
+        ]
+        let sessions = [
+            session(activeRoot, state: .waitingForInput, updated: 10),
+            session(idleParentWithWorkingChild, state: .idle, updated: 20),
+            session(workingChild, parent: idleParentWithWorkingChild, state: .working, updated: 25),
+            session(idleParentWithUnseenChild, state: .idle, updated: 30),
+            session(unseenCompletedChild, parent: idleParentWithUnseenChild, state: .completed, updated: 35),
+            session(completedRoot, state: .completed, updated: 40),
+            session(idleRoot, state: .idle, updated: 50)
+        ]
+        let unseen = [
+            unseenCompletedChild: RemoteSessionUnseenState(attentionRunState: .completed)
+        ]
+
+        let result = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: unseen,
+            sortOrder: .attentionFirst,
+            filter: .activeAndAttention
+        )
+
+        XCTAssertEqual(result.totalTreeCount, 5)
+        XCTAssertEqual(result.activeAndAttentionTreeCount, 3)
+        XCTAssertEqual(
+            result.rows.map(\.id),
+            [idleParentWithUnseenChild, activeRoot, idleParentWithWorkingChild]
+        )
+    }
+
+    func testTreesAreCollapsedByDefaultWithAccurateDescendantAndActiveCounts() throws {
+        let root = uuid(70)
+        let child = uuid(71)
+        let grandchild = uuid(72)
+        let items = [
+            chat(root, activity: 10),
+            chat(child, activity: 20),
+            chat(grandchild, activity: 99)
+        ]
+        let sessions = [
+            session(root, state: .idle, updated: 10),
+            session(child, parent: root, state: .working, updated: 20),
+            session(grandchild, parent: child, state: .failed, updated: 99)
+        ]
+        let unseen = [
+            grandchild: RemoteSessionUnseenState(attentionRunState: .failed)
+        ]
+
+        let rows = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: unseen,
+            sortOrder: .attentionFirst
+        )
+
+        XCTAssertEqual(rows.map(\.id), [root])
+        let rootRow = try XCTUnwrap(rows.first)
+        XCTAssertTrue(rootRow.hasChildren)
+        XCTAssertTrue(rootRow.isCollapsed)
+        XCTAssertEqual(rootRow.descendantCount, 2)
+        XCTAssertEqual(rootRow.directChildCount, 1)
+        XCTAssertEqual(rootRow.activeDescendantCount, 2)
+        XCTAssertEqual(rootRow.unseenDescendantCount, 1)
+        XCTAssertEqual(rootRow.subtreeActivityAt, Date(timeIntervalSince1970: 99))
+        XCTAssertEqual(rootRow.displayActivityAt, Date(timeIntervalSince1970: 99))
+    }
+
+    func testSelectedDescendantAutoExpandsAncestorsUnlessManuallyCollapsed() {
+        let root = uuid(80)
+        let child = uuid(81)
+        let grandchild = uuid(82)
+        let siblingChild = uuid(83)
+        let items = [
+            chat(root, activity: 10),
+            chat(child, activity: 30),
+            chat(grandchild, activity: 40),
+            chat(siblingChild, activity: 20)
+        ]
+        let sessions = [
+            session(root, state: .idle, updated: 10),
+            session(child, parent: root, state: .idle, updated: 30),
+            session(grandchild, parent: child, state: .idle, updated: 40),
+            session(siblingChild, parent: root, state: .idle, updated: 20)
+        ]
+
+        let autoExpanded = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: grandchild,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent
+        )
+        XCTAssertEqual(autoExpanded.map(\.id), [root, child, grandchild, siblingChild])
+        XCTAssertFalse(autoExpanded[0].isCollapsed)
+        XCTAssertFalse(autoExpanded[1].isCollapsed)
+        XCTAssertEqual(autoExpanded[2].ancestorHasMoreSiblings, [true, false])
+        XCTAssertEqual(autoExpanded[3].ancestorHasMoreSiblings, [false])
+
+        let manuallyCollapsed = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: grandchild,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            manuallyCollapsedNodeIDs: [root]
+        )
+        XCTAssertEqual(manuallyCollapsed.map(\.id), [root])
+        XCTAssertTrue(manuallyCollapsed[0].isCollapsed)
+    }
+
+    func testSearchAutoExpandsMatchingNestedSubtreesAndHidesUnmatchedBranches() {
+        let rootA = uuid(90)
+        let childA = uuid(91)
+        let grandchildA = uuid(92)
+        let siblingA = uuid(93)
+        let rootB = uuid(94)
+
+        let items = [
+            chat(rootA, title: "Workspace Setup", activity: 10),
+            chat(childA, title: "Auth Subagent", activity: 20),
+            chat(grandchildA, title: "OAuth Refresh Fix", activity: 30),
+            chat(siblingA, title: "UI Polish", activity: 25),
+            chat(rootB, title: "Unrelated Chat", activity: 50)
+        ]
+        let sessions = [
+            session(rootA, state: .idle, updated: 10),
+            session(childA, parent: rootA, state: .idle, updated: 20),
+            session(grandchildA, parent: childA, state: .idle, updated: 30),
+            session(siblingA, parent: rootA, state: .idle, updated: 25),
+            session(rootB, state: .idle, updated: 50)
+        ]
+
+        let result = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: [:],
+            sortOrder: .attentionFirst,
+            manuallyCollapsedNodeIDs: [rootA, childA],
+            searchQuery: "oauth"
+        )
+
+        XCTAssertEqual(result.rows.map(\.id), [rootA, childA, grandchildA])
+        XCTAssertEqual(result.rows.map(\.depth), [0, 1, 2])
+        XCTAssertFalse(result.rows[0].isCollapsed)
+        XCTAssertFalse(result.rows[1].isCollapsed)
+        XCTAssertFalse(result.rows[0].canToggleExpansion)
+        XCTAssertFalse(result.rows[1].canToggleExpansion)
+        XCTAssertFalse(result.hasExpandableTrees)
+        XCTAssertFalse(result.hasCollapsedTrees)
+        XCTAssertFalse(result.hasExpandedTrees)
+        XCTAssertEqual(result.directSearchMatchIDs, [grandchildA])
+    }
+
+    func testSearchAllowsExpandingMatchedParentAndHidesExpandCollapseAll() throws {
+        let root = uuid(95)
+        let child = uuid(96)
+        let grandchild = uuid(97)
+        let sibling = uuid(98)
+
+        let items = [
+            chat(root, title: "Workspace Setup", activity: 10),
+            chat(child, title: "Auth Subagent", activity: 30),
+            chat(grandchild, title: "Token Refresh", activity: 40),
+            chat(sibling, title: "UI Polish", activity: 20)
+        ]
+        let sessions = [
+            session(root, state: .idle, updated: 10),
+            session(child, parent: root, state: .idle, updated: 30),
+            session(grandchild, parent: child, state: .idle, updated: 40),
+            session(sibling, parent: root, state: .idle, updated: 20)
+        ]
+
+        var state = RemoteSessionTreeState()
+        let initial = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs,
+            searchQuery: "Workspace Setup"
+        )
+        XCTAssertEqual(initial.rows.map(\.id), [root])
+        let rootRow = try XCTUnwrap(initial.rows.first)
+        XCTAssertTrue(rootRow.isCollapsed)
+        XCTAssertTrue(rootRow.canToggleExpansion)
+        XCTAssertFalse(initial.hasExpandableTrees)
+
+        state.toggleExpanded(root, isCurrentlyExpanded: false)
+        let expanded = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs,
+            searchQuery: "Workspace Setup"
+        )
+        XCTAssertEqual(expanded.rows.map(\.id), [root, child, sibling])
+        XCTAssertFalse(expanded.rows[0].isCollapsed)
+        XCTAssertTrue(expanded.rows[0].canToggleExpansion)
+        XCTAssertTrue(expanded.rows[1].isCollapsed)
+        XCTAssertTrue(expanded.rows[1].canToggleExpansion)
+        XCTAssertFalse(expanded.hasExpandableTrees)
+
+        state.toggleExpanded(root, isCurrentlyExpanded: true)
+        let collapsedAgain = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs,
+            searchQuery: "Workspace Setup"
+        )
+        XCTAssertEqual(collapsedAgain.rows.map(\.id), [root])
+        XCTAssertTrue(collapsedAgain.rows[0].isCollapsed)
+    }
+
+    func testUnseenDescendantCountMatchesStatusWhenChildrenAreWorkingOrOpening() throws {
+        let root = uuid(103)
+        let workingChild = uuid(104)
+        let openingChild = uuid(105)
+        let unseenFailedChild = uuid(106)
+
+        let items = [
+            chat(root, activity: 10),
+            chat(workingChild, activity: 20),
+            chat(openingChild, activity: 30)
+        ]
+        let sessions = [
+            session(root, state: .idle, updated: 10),
+            session(workingChild, parent: root, state: .working, updated: 20),
+            session(openingChild, parent: root, state: .opening, updated: 30)
+        ]
+        let staleUnseen: [UUID: RemoteSessionUnseenState] = [
+            workingChild: RemoteSessionUnseenState(attentionRunState: .completed, hasUnreadNarrative: true),
+            openingChild: RemoteSessionUnseenState(attentionRunState: .waitingForInput, hasUnreadNarrative: true)
+        ]
+
+        let rows = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: staleUnseen,
+            sortOrder: .attentionFirst,
+            collapseTreesByDefault: false
+        )
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let rootRow = try XCTUnwrap(byID[root])
+        XCTAssertEqual(byID[workingChild]?.status, .working)
+        XCTAssertEqual(byID[openingChild]?.status, .opening)
+        XCTAssertEqual(rootRow.unseenDescendantCount, 0)
+        XCTAssertEqual(rootRow.activeDescendantCount, 2)
+        XCTAssertEqual(rootRow.section, .running)
+
+        var unseenWithFailed = staleUnseen
+        unseenWithFailed[unseenFailedChild] = RemoteSessionUnseenState(attentionRunState: .failed)
+        let withFailed = RemoteSessionNavigationProjection.project(
+            items: items + [chat(unseenFailedChild, activity: 40)],
+            sessions: sessions + [session(unseenFailedChild, parent: root, state: .failed, updated: 40)],
+            selectedSessionID: nil,
+            unseenBySessionID: unseenWithFailed,
+            sortOrder: .attentionFirst
+        )
+        XCTAssertEqual(withFailed.first?.unseenDescendantCount, 1)
+    }
+
+    func testRevealAncestorsClearsManuallyCollapsedAncestorsForProgrammaticNavigation() {
+        let root = uuid(107)
+        let child = uuid(108)
+        let grandchild = uuid(109)
+        let items = [chat(root, activity: 10), chat(child, activity: 20), chat(grandchild, activity: 30)]
+        let sessions = [
+            session(root, state: .idle, updated: 10),
+            session(child, parent: root, state: .idle, updated: 20),
+            session(grandchild, parent: child, state: .idle, updated: 30)
+        ]
+        let parentByID = [child: root, grandchild: child]
+
+        var state = RemoteSessionTreeState()
+        state.collapseAll(parentIDs: [root, child])
+
+        let hidden = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: grandchild,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs
+        )
+        XCTAssertEqual(hidden.map(\.id), [root])
+
+        XCTAssertTrue(state.revealAncestors(of: grandchild, parentByID: parentByID))
+        XCTAssertFalse(state.revealAncestors(of: grandchild, parentByID: parentByID))
+        XCTAssertTrue(state.manuallyCollapsedNodeIDs.isEmpty)
+
+        let revealed = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: grandchild,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs
+        )
+        XCTAssertEqual(revealed.map(\.id), [root, child, grandchild])
+        XCTAssertFalse(revealed[0].isCollapsed)
+        XCTAssertFalse(revealed[1].isCollapsed)
+
+        // Cyclic parent maps terminate cleanly without infinite recursion.
+        let cycleA = uuid(110)
+        let cycleB = uuid(111)
+        state.collapseAll(parentIDs: [cycleA, cycleB])
+        XCTAssertTrue(state.revealAncestors(of: cycleA, parentByID: [cycleA: cycleB, cycleB: cycleA]))
+        XCTAssertFalse(state.manuallyCollapsedNodeIDs.contains(cycleB))
+    }
+
+    func testTreeStateToggleExpandAllAndCollapseAll() {
+        let root = uuid(100)
+        let child = uuid(101)
+        let grandchild = uuid(102)
+        let items = [chat(root, activity: 10), chat(child, activity: 20), chat(grandchild, activity: 30)]
+        let sessions = [
+            session(root, state: .idle, updated: 10),
+            session(child, parent: root, state: .idle, updated: 20),
+            session(grandchild, parent: child, state: .idle, updated: 30)
+        ]
+
+        var state = RemoteSessionTreeState()
+        XCTAssertFalse(state.isExpanded(root, containsSelected: false))
+        XCTAssertTrue(state.isExpanded(root, containsSelected: true))
+
+        state.toggleExpanded(root, isCurrentlyExpanded: false)
+        XCTAssertTrue(state.isExpanded(root, containsSelected: false))
+
+        state.toggleExpanded(root, isCurrentlyExpanded: true)
+        XCTAssertFalse(state.isExpanded(root, containsSelected: true))
+
+        let collapsedResult = RemoteSessionNavigationProjection.projectResult(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs
+        )
+        XCTAssertEqual(collapsedResult.allParentIDs, [root, child])
+
+        state.expandAll(parentIDs: collapsedResult.allParentIDs)
+        let expandedRows = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: nil,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs
+        )
+        XCTAssertEqual(expandedRows.map(\.id), [root, child, grandchild])
+
+        state.collapseAll(rows: expandedRows)
+        let collapsedAgain = RemoteSessionNavigationProjection.project(
+            items: items,
+            sessions: sessions,
+            selectedSessionID: grandchild,
+            unseenBySessionID: [:],
+            sortOrder: .mostRecent,
+            expandedNodeIDs: state.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: state.manuallyCollapsedNodeIDs
+        )
+        XCTAssertEqual(collapsedAgain.map(\.id), [root])
+    }
+
+    func testRelativeTimeFormatterFormatsCompactMobileTimestamps() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 15, minute: 0)))
+
+        XCTAssertEqual(
+            RemoteRelativeTimeFormatter.compactString(for: now.addingTimeInterval(-30), relativeTo: now, calendar: calendar),
+            "now"
+        )
+        XCTAssertEqual(
+            RemoteRelativeTimeFormatter.compactString(for: now.addingTimeInterval(-5 * 60), relativeTo: now, calendar: calendar),
+            "5m"
+        )
+        XCTAssertEqual(
+            RemoteRelativeTimeFormatter.compactString(for: now.addingTimeInterval(-3 * 3600), relativeTo: now, calendar: calendar),
+            "3h"
+        )
+        let yesterday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 10, minute: 0)))
+        XCTAssertEqual(
+            RemoteRelativeTimeFormatter.compactString(for: yesterday, relativeTo: now, calendar: calendar),
+            "Yesterday"
+        )
+        let threeDaysAgo = now.addingTimeInterval(-3 * 86_400)
+        XCTAssertEqual(
+            RemoteRelativeTimeFormatter.compactString(for: threeDaysAgo, relativeTo: now, calendar: calendar),
+            "3d"
+        )
+    }
+
+    private func chat(_ id: UUID, title: String? = nil, activity: Double = 0) -> RemoteChatListItem {
         RemoteChatListItem(
             id: id,
             workspaceID: "workspace",
-            title: id.uuidString,
+            title: title ?? id.uuidString,
             runState: .idle,
             lastActivityAt: Date(timeIntervalSince1970: activity)
         )

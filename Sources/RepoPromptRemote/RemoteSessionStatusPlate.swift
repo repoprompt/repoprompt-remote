@@ -36,6 +36,13 @@ struct RemoteSessionStatusPlate: View {
         colorScheme == .dark ? 0.50 : 0.65
     }
 
+    private var showsCollapsedSubtreeActivityDot: Bool {
+        row.isCollapsed
+            && !hasUnseenHalo
+            && !row.status.isRunning
+            && (row.unseenDescendantCount > 0 || row.activeDescendantCount > 0)
+    }
+
     var body: some View {
         statusGlyph
             .frame(width: 22, height: 22)
@@ -44,6 +51,14 @@ struct RemoteSessionStatusPlate: View {
                 if hasUnseenHalo {
                     Circle()
                         .strokeBorder(color.opacity(unseenBorderOpacity), lineWidth: 1)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if showsCollapsedSubtreeActivityDot {
+                    Circle()
+                        .fill(Color.remoteWarmOrange)
+                        .frame(width: 6, height: 6)
+                        .offset(x: 1, y: -1)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -88,9 +103,12 @@ struct RemoteSessionStatusPlate: View {
         case .cancelled: state = "cancelled"
         case .unreadNarrative: state = "new activity"
         }
+        var parts = [identity, state]
         if row.unseenDescendantCount > 0 {
-            return "\(identity), \(state), \(row.unseenDescendantCount) child chats need attention"
+            parts.append("\(row.unseenDescendantCount) child \(row.unseenDescendantCount == 1 ? "chat needs" : "chats need") attention")
+        } else if row.activeDescendantCount > 0 {
+            parts.append("\(row.activeDescendantCount) active child \(row.activeDescendantCount == 1 ? "chat" : "chats")")
         }
-        return "\(identity), \(state)"
+        return parts.joined(separator: ", ")
     }
 }

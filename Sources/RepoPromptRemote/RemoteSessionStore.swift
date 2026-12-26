@@ -341,9 +341,19 @@ final class RemoteSessionStore {
     /// Incremented whenever inputs to cached `chatList` / `navigationRows` projections change.
     private var projectionVersion: UInt64 = 0
 
+    private struct NavigationProjectionCacheKey: Hashable {
+        let workspaceID: String
+        let selectedSessionID: UUID?
+        let sortOrder: RemoteSessionSortOrder
+        let filter: RemoteSessionFilter
+        let treeState: RemoteSessionTreeState
+        let searchQuery: String
+        let collapseTreesByDefault: Bool
+    }
+
     @ObservationIgnored private var sessionsByID: [UUID: SessionRow] = [:]
     @ObservationIgnored private var cachedChatLists: [String: [RemoteChatListItem]] = [:]
-    @ObservationIgnored private var cachedNavigationRows: [String: [RemoteSessionNavigationRow]] = [:]
+    @ObservationIgnored private var cachedNavigationResults: [NavigationProjectionCacheKey: RemoteSessionNavigationProjectionResult] = [:]
     @ObservationIgnored private var reducer = RemoteSnapshotReducer()
     @ObservationIgnored private var hasEstablishedSnapshot = false
     @ObservationIgnored private var chatListTask: Task<Void, Never>?
@@ -392,6 +402,15 @@ final class RemoteSessionStore {
         return sessionsByID[id]
     }
 
+    func parentByID(for workspaceID: String) -> [UUID: UUID] {
+        var result: [UUID: UUID] = [:]
+        for session in sessions where session.workspaceID == workspaceID {
+            guard let parentID = session.parentSessionID, parentID != session.id else { continue }
+            result[session.id] = parentID
+        }
+        return result
+    }
+
     func chatList(for workspaceID: String) -> [RemoteChatListItem] {
         _ = projectionVersion
         if let cached = cachedChatLists[workspaceID] {
@@ -411,17 +430,79 @@ final class RemoteSessionStore {
         for workspaceID: String,
         selectedSessionID: UUID?
     ) -> [RemoteSessionNavigationRow] {
+        navigationProjection(
+            for: workspaceID,
+            selectedSessionID: selectedSessionID,
+            sortOrder: .mostRecent,
+            filter: .all,
+            treeState: RemoteSessionTreeState(),
+            searchQuery: "",
+            collapseTreesByDefault: false
+        ).rows
+    }
+
+    func navigationRows(
+        for workspaceID: String,
+        selectedSessionID: UUID?,
+        sortOrder: RemoteSessionSortOrder,
+        filter: RemoteSessionFilter = .all,
+        expandedNodeIDs: Set<UUID> = [],
+        manuallyCollapsedNodeIDs: Set<UUID> = [],
+        searchQuery: String = ""
+    ) -> [RemoteSessionNavigationRow] {
+        navigationProjection(
+            for: workspaceID,
+            selectedSessionID: selectedSessionID,
+            sortOrder: sortOrder,
+            filter: filter,
+            treeState: RemoteSessionTreeState(
+                expandedNodeIDs: expandedNodeIDs,
+                manuallyCollapsedNodeIDs: manuallyCollapsedNodeIDs
+            ),
+            searchQuery: searchQuery,
+            collapseTreesByDefault: true
+        ).rows
+    }
+
+    func navigationProjection(
+        for workspaceID: String,
+        selectedSessionID: UUID?,
+        sortOrder: RemoteSessionSortOrder = .attentionFirst,
+        filter: RemoteSessionFilter = .all,
+        treeState: RemoteSessionTreeState = RemoteSessionTreeState(),
+        searchQuery: String = "",
+        collapseTreesByDefault: Bool = true
+    ) -> RemoteSessionNavigationProjectionResult {
         _ = projectionVersion
-        if let cached = cachedNavigationRows[workspaceID] {
+        let normalizedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = NavigationProjectionCacheKey(
+            workspaceID: workspaceID,
+            selectedSessionID: selectedSessionID,
+            sortOrder: sortOrder,
+            filter: filter,
+            treeState: treeState,
+            searchQuery: normalizedQuery,
+            collapseTreesByDefault: collapseTreesByDefault
+        )
+        if let cached = cachedNavigationResults[key] {
             return cached
         }
-        let projected = RemoteSessionNavigationProjection.project(
+        let projected = RemoteSessionNavigationProjection.projectResult(
             items: chatList(for: workspaceID),
             sessions: snapshot?.sessions.filter { $0.workspaceID == workspaceID } ?? [],
             selectedSessionID: selectedSessionID,
-            unseenBySessionID: unseenStateBySessionID
+            unseenBySessionID: unseenStateBySessionID,
+            sortOrder: sortOrder,
+            filter: filter,
+            expandedNodeIDs: treeState.expandedNodeIDs,
+            manuallyCollapsedNodeIDs: treeState.manuallyCollapsedNodeIDs,
+            searchQuery: normalizedQuery,
+            collapseTreesByDefault: collapseTreesByDefault
         )
-        cachedNavigationRows[workspaceID] = projected
+        if cachedNavigationResults.count >= 16 {
+            cachedNavigationResults.removeAll(keepingCapacity: true)
+        }
+        cachedNavigationResults[key] = projected
         return projected
     }
 
@@ -736,15 +817,19 @@ final class RemoteSessionStore {
         let currentIDs = Set(current.sessions.map(\.sessionID))
         nextUnseen = nextUnseen.filter { currentIDs.contains($0.key) }
 
-        if unseenStateBySessionID != nextUnseen {
+        let unseenChanged = unseenStateBySessionID != nextUnseen
+        if unseenChanged {
             unseenStateBySessionID = nextUnseen
         }
-        if provisionalSessionRoutes != nextProvisional {
+        let provisionalChanged = provisionalSessionRoutes != nextProvisional
+        if provisionalChanged {
             provisionalSessionRoutes = nextProvisional
         }
 
-        rebuildSessionsCache()
-        invalidateProjectionCaches()
+        let sessionsChanged = rebuildSessionsCache()
+        if sessionsChanged || unseenChanged || provisionalChanged {
+            invalidateProjectionCaches()
+        }
 
         let epochResetVisible: (UUID, UInt64?)? = if revisionEpochReset, let visibleSessionID {
             (
@@ -811,22 +896,23 @@ final class RemoteSessionStore {
         invalidateProjectionCaches()
     }
 
-    private func rebuildSessionsCache() {
+    @discardableResult
+    private func rebuildSessionsCache() -> Bool {
         let nextSessions = snapshot?.sessions.map {
             SessionRow($0, selectionOverride: selectionOverridesBySessionID[$0.sessionID])
         } ?? []
-        if sessions != nextSessions {
-            sessions = nextSessions
-            sessionsByID = Dictionary(
-                nextSessions.map { ($0.id, $0) },
-                uniquingKeysWith: { _, latest in latest }
-            )
-        }
+        guard sessions != nextSessions else { return false }
+        sessions = nextSessions
+        sessionsByID = Dictionary(
+            nextSessions.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        return true
     }
 
     private func invalidateProjectionCaches() {
         cachedChatLists.removeAll(keepingCapacity: true)
-        cachedNavigationRows.removeAll(keepingCapacity: true)
+        cachedNavigationResults.removeAll(keepingCapacity: true)
         projectionVersion &+= 1
     }
 }

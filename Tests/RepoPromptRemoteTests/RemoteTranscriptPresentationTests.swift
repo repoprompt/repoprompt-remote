@@ -570,3 +570,552 @@ final class RemotePendingSessionRouteResolverTests: XCTestCase {
         )
     }
 }
+
+final class RemoteTranscriptScrollControlsTests: XCTestCase {
+    func testQuickScrollHiddenWhenConversationIsShortAndNoNewActivity() {
+        var state = RemoteTranscriptQuickScrollState()
+        state.updateScrollGeometry(
+            isScrollable: false,
+            isNearTop: true,
+            isNearBottom: true,
+            hasMoreOlder: false
+        )
+        state.setUserScrolling(true)
+
+        XCTAssertFalse(state.isTemporarilyVisible)
+        XCTAssertFalse(state.showsTopButton)
+        XCTAssertFalse(state.showsBottomButton)
+        XCTAssertFalse(state.isVisible)
+        XCTAssertFalse(state.showsCompactNewActivityPill)
+    }
+
+    func testQuickScrollVisibilityAcrossScrollPositions() {
+        var state = RemoteTranscriptQuickScrollState()
+        state.updateScrollGeometry(
+            isScrollable: true,
+            isNearTop: false,
+            isNearBottom: false,
+            hasMoreOlder: false
+        )
+        state.setUserScrolling(true)
+
+        // Mid-transcript during scroll shows both buttons.
+        XCTAssertTrue(state.showsTopButton)
+        XCTAssertTrue(state.showsBottomButton)
+        XCTAssertTrue(state.isVisible)
+        XCTAssertFalse(state.showsCompactNewActivityPill)
+
+        // Near top with no older pages hides top button, keeps bottom button.
+        state.updateScrollGeometry(
+            isScrollable: true,
+            isNearTop: true,
+            isNearBottom: false,
+            hasMoreOlder: false
+        )
+        XCTAssertFalse(state.showsTopButton)
+        XCTAssertTrue(state.showsBottomButton)
+
+        // Near top WITH older pages keeps top button so user can jump all the way to start.
+        state.updateScrollGeometry(
+            isScrollable: true,
+            isNearTop: true,
+            isNearBottom: false,
+            hasMoreOlder: true
+        )
+        XCTAssertTrue(state.showsTopButton)
+        XCTAssertTrue(state.showsBottomButton)
+
+        // Near bottom without new activity hides bottom button, keeps top button.
+        state.updateScrollGeometry(
+            isScrollable: true,
+            isNearTop: false,
+            isNearBottom: true,
+            hasMoreOlder: false
+        )
+        XCTAssertTrue(state.showsTopButton)
+        XCTAssertFalse(state.showsBottomButton)
+    }
+
+    func testQuickScrollAutoHidesOnIdleExceptForNewActivity() {
+        var state = RemoteTranscriptQuickScrollState()
+        state.updateScrollGeometry(
+            isScrollable: true,
+            isNearTop: false,
+            isNearBottom: false,
+            hasMoreOlder: true
+        )
+        state.setUserScrolling(true)
+        XCTAssertTrue(state.isVisible)
+
+        // Does not hide while user is still actively scrolling.
+        state.hideAfterInactivity()
+        XCTAssertTrue(state.isTemporarilyVisible)
+        XCTAssertTrue(state.isVisible)
+
+        // Stops scrolling and idle timeout fires -> fully hidden when no new activity.
+        state.setUserScrolling(false)
+        state.hideAfterInactivity()
+        XCTAssertFalse(state.isTemporarilyVisible)
+        XCTAssertFalse(state.showsTopButton)
+        XCTAssertFalse(state.showsBottomButton)
+        XCTAssertFalse(state.isVisible)
+
+        // New activity while idle reveals only the compact bottom pill.
+        state.showsNewActivity = true
+        XCTAssertFalse(state.showsTopButton)
+        XCTAssertTrue(state.showsBottomButton)
+        XCTAssertTrue(state.isVisible)
+        XCTAssertTrue(state.showsCompactNewActivityPill)
+    }
+
+    func testQuickScrollJumpToTopStaysVisibleAndClearsOnCancelOrBottomJump() {
+        var state = RemoteTranscriptQuickScrollState()
+        state.updateScrollGeometry(
+            isScrollable: true,
+            isNearTop: true,
+            isNearBottom: false,
+            hasMoreOlder: true
+        )
+        state.beginJumpToTop()
+        state.setUserScrolling(false)
+        state.hideAfterInactivity()
+
+        // Even after temporary visibility expires, active jump-to-top keeps top control visible.
+        XCTAssertTrue(state.isJumpingToTop)
+        XCTAssertTrue(state.showsTopButton)
+        XCTAssertTrue(state.isVisible)
+        XCTAssertFalse(state.showsCompactNewActivityPill)
+
+        // Cancelling jump-to-top clears it and hides top button when idle.
+        state.cancelJumpToTop()
+        XCTAssertFalse(state.isJumpingToTop)
+        XCTAssertFalse(state.showsTopButton)
+        XCTAssertFalse(state.isVisible)
+
+        // Jumping to bottom clears jump-to-top, new activity, and temporary visibility together.
+        state.showsNewActivity = true
+        state.beginJumpToTop()
+        state.handleJumpToBottom()
+        XCTAssertFalse(state.isJumpingToTop)
+        XCTAssertFalse(state.showsNewActivity)
+        XCTAssertFalse(state.isTemporarilyVisible)
+        XCTAssertFalse(state.showsBottomButton)
+        XCTAssertTrue(state.isNearBottom)
+    }
+
+    func testQuickScrollShowsTopButtonOnShortPageWithOlderHistory() {
+        var state = RemoteTranscriptQuickScrollState()
+        state.updateScrollGeometry(
+            isScrollable: false,
+            isNearTop: true,
+            isNearBottom: true,
+            hasMoreOlder: true
+        )
+
+        // Idle short page with older history remains hidden until interacted with or jumping.
+        XCTAssertFalse(state.showsTopButton)
+        XCTAssertFalse(state.isVisible)
+
+        // User scroll gesture reveals the top jump button even when content fits in one screen.
+        state.setUserScrolling(true)
+        XCTAssertTrue(state.isTemporarilyVisible)
+        XCTAssertTrue(state.showsTopButton)
+        XCTAssertFalse(state.showsBottomButton)
+        XCTAssertTrue(state.isVisible)
+
+        // Active jump-to-top keeps the top button visible even after inactivity hides temporary state.
+        state.beginJumpToTop()
+        state.setUserScrolling(false)
+        state.hideAfterInactivity()
+        XCTAssertFalse(state.isTemporarilyVisible)
+        XCTAssertTrue(state.showsTopButton)
+        XCTAssertTrue(state.isVisible)
+    }
+
+    func testScrollMetricsComputesScrollableFromVisibleHeightExcludingInsets() {
+        // iPhone viewport 844pt with 98pt top nav inset and 146pt bottom composer inset -> 600pt visible.
+        // 600 * 1.15 = 690pt threshold (whereas full viewport 844 * 1.15 = 970.6pt would under-report).
+        let scrollableMetrics = RemoteTranscriptScrollMetrics(
+            contentOffsetY: -98,
+            topInset: 98,
+            bottomInset: 146,
+            contentHeight: 720,
+            viewportHeight: 844
+        )
+        XCTAssertEqual(scrollableMetrics.visibleViewportHeight, 600, accuracy: 0.01)
+        XCTAssertTrue(scrollableMetrics.isScrollable)
+        XCTAssertTrue(RemoteTranscriptScrollMetrics.isContentScrollable(
+            contentHeight: 720,
+            viewportHeight: 844,
+            topInset: 98,
+            bottomInset: 146
+        ))
+
+        let shortMetrics = RemoteTranscriptScrollMetrics(
+            contentOffsetY: -98,
+            topInset: 98,
+            bottomInset: 146,
+            contentHeight: 680,
+            viewportHeight: 844
+        )
+        XCTAssertEqual(shortMetrics.visibleViewportHeight, 600, accuracy: 0.01)
+        XCTAssertFalse(shortMetrics.isScrollable)
+
+        // Extreme insets clamp visibleViewportHeight safely to 1pt.
+        XCTAssertEqual(
+            RemoteTranscriptScrollMetrics.visibleViewportHeight(
+                viewportHeight: 200,
+                topInset: 120,
+                bottomInset: 150
+            ),
+            1,
+            accuracy: 0.01
+        )
+    }
+
+    func testAutoPrefetchPolicyNearTopLookaheadAndUpwardScrollThresholds() {
+        // Small iPhone viewport (500pt) uses the 1200pt minimum lookahead floor.
+        XCTAssertEqual(RemoteTranscriptAutoPrefetchPolicy.lookaheadDistance(viewportHeight: 700), 1400)
+        XCTAssertEqual(RemoteTranscriptAutoPrefetchPolicy.lookaheadDistance(viewportHeight: 500), 1200)
+        // Tall iPad viewport (1000pt) uses 2x viewport height (2000pt).
+        XCTAssertEqual(RemoteTranscriptAutoPrefetchPolicy.lookaheadDistance(viewportHeight: 1000), 2000)
+
+        // Upward lookahead is bounded at 1.5x lookaheadDistance.
+        XCTAssertEqual(RemoteTranscriptAutoPrefetchPolicy.upwardLookaheadDistance(viewportHeight: 500), 1800)
+        XCTAssertEqual(RemoteTranscriptAutoPrefetchPolicy.upwardLookaheadDistance(viewportHeight: 800), 2400)
+
+        // Within lookahead while scrolled up triggers prefetch even if not actively scrolling upward.
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .scrollMetrics(
+                distanceFromTop: 1200,
+                viewportHeight: 500,
+                isScrollingUp: false,
+                followsLatest: false
+            ),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+
+        // Beyond lookahead and not scrolling up does not trigger.
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .scrollMetrics(
+                distanceFromTop: 1800,
+                viewportHeight: 500,
+                isScrollingUp: false,
+                followsLatest: false
+            ),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+
+        // Actively scrolling upward triggers within bounded upwardLookaheadDistance (2400pt at 800pt viewport).
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .scrollMetrics(
+                distanceFromTop: 2200,
+                viewportHeight: 800,
+                isScrollingUp: true,
+                followsLatest: false
+            ),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+
+        // Actively scrolling upward FAR beyond upwardLookaheadDistance (4000pt > 2400pt) does NOT trigger.
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .scrollMetrics(
+                distanceFromTop: 4000,
+                viewportHeight: 800,
+                isScrollingUp: true,
+                followsLatest: false
+            ),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+
+        // Retry gate stays latched inside upwardLookaheadDistance and while scrolling upward,
+        // preventing retry storms after .failed on subsequent scroll frames.
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldResetRetryGate(
+            distanceFromTop: 2000,
+            viewportHeight: 800,
+            isScrollingUp: false
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldResetRetryGate(
+            distanceFromTop: 2400,
+            viewportHeight: 800,
+            isScrollingUp: false
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldResetRetryGate(
+            distanceFromTop: 3000,
+            viewportHeight: 800,
+            isScrollingUp: true
+        ))
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldResetRetryGate(
+            distanceFromTop: 3000,
+            viewportHeight: 800,
+            isScrollingUp: false
+        ))
+
+        // Simulate a failure at 2000pt (between lookahead=1600 and upwardLookahead=2400):
+        // retry gate must NOT clear, so upward scroll frames cannot trigger a retry storm.
+        var requireLeavingTopBeforeAutoRetry = true
+        if RemoteTranscriptAutoPrefetchPolicy.shouldResetRetryGate(
+            distanceFromTop: 2000,
+            viewportHeight: 800,
+            isScrollingUp: true
+        ) {
+            requireLeavingTopBeforeAutoRetry = false
+        }
+        XCTAssertTrue(requireLeavingTopBeforeAutoRetry)
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .scrollMetrics(
+                distanceFromTop: 2000,
+                viewportHeight: 800,
+                isScrollingUp: true,
+                followsLatest: false
+            ),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .failed("network error"),
+            allowRetryAfterFailure: !requireLeavingTopBeforeAutoRetry
+        ))
+
+        // Passive near-top distance while following at bottom does not loop-fetch.
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .scrollMetrics(
+                distanceFromTop: 300,
+                viewportHeight: 800,
+                isScrollingUp: false,
+                followsLatest: true
+            ),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+    }
+
+    func testAutoPrefetchPolicyWarmInitialAndSuppressionGuards() {
+        // Warm initial prefetch runs once when following at bottom.
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .warmInitial(followsLatest: true, didWarmPrefetch: false),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .warmInitial(followsLatest: true, didWarmPrefetch: true),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .warmInitial(followsLatest: false, didWarmPrefetch: false),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+
+        // Suppressed while loading, failed, disconnected, !hasMore, or before initial scroll.
+        let nearTop = RemoteTranscriptAutoPrefetchTrigger.scrollMetrics(
+            distanceFromTop: 200,
+            viewportHeight: 800,
+            isScrollingUp: true,
+            followsLatest: false
+        )
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: nearTop,
+            didInitialScroll: false,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: nearTop,
+            didInitialScroll: true,
+            isConnected: false,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: nearTop,
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: false,
+            olderPageState: .idle
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: nearTop,
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .loading
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: nearTop,
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .failed("offline")
+        ))
+        // Retry after moving away from top and returning is explicitly opt-in.
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: nearTop,
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .failed("offline"),
+            allowRetryAfterFailure: true
+        ))
+
+        // iOS 17 fallback top-appear threshold covers indices 0..<8.
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .fallbackTopAppear(elementIndex: 0),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+        XCTAssertTrue(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .fallbackTopAppear(elementIndex: 7),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+        XCTAssertFalse(RemoteTranscriptAutoPrefetchPolicy.shouldPrefetch(
+            trigger: .fallbackTopAppear(elementIndex: 8),
+            didInitialScroll: true,
+            isConnected: true,
+            hasMore: true,
+            olderPageState: .idle
+        ))
+    }
+
+    func testPrependCompensationAndDetectionPreserveVisualAnchor() {
+        // Pixel-for-pixel offset shift accounts for topInset and clamps within scrollable bounds.
+        let targetY = RemoteTranscriptAutoPrefetchPolicy.compensatedPrependY(
+            contentOffsetY: 300,
+            topInset: 100,
+            bottomInset: 80,
+            viewportHeight: 800,
+            oldContentHeight: 2000,
+            newContentHeight: 3200
+        )
+        XCTAssertEqual(targetY, 1600, accuracy: 0.01)
+
+        // Clamps to max scrollable Y when growth exceeds bottom bound.
+        let clampedY = RemoteTranscriptAutoPrefetchPolicy.compensatedPrependY(
+            contentOffsetY: 1800,
+            topInset: 100,
+            bottomInset: 80,
+            viewportHeight: 800,
+            oldContentHeight: 2000,
+            newContentHeight: 3200
+        )
+        XCTAssertEqual(clampedY, 2580, accuracy: 0.01)
+
+        // Prepend detection distinguishes prepended older items from appends and replacements.
+        let older = makeItem(sequenceIndex: 1)
+        let existingA = makeItem(sequenceIndex: 2)
+        let existingB = makeItem(sequenceIndex: 3)
+        let newer = makeItem(sequenceIndex: 4)
+        let replacement = makeItem(sequenceIndex: 10)
+
+        XCTAssertTrue(RemoteTranscriptScrollStorage.isOlderPagePrepend(
+            oldItems: [existingA, existingB],
+            newItems: [older, existingA, existingB]
+        ))
+        XCTAssertFalse(RemoteTranscriptScrollStorage.isOlderPagePrepend(
+            oldItems: [existingA, existingB],
+            newItems: [existingA, existingB, newer]
+        ))
+        XCTAssertFalse(RemoteTranscriptScrollStorage.isOlderPagePrepend(
+            oldItems: [],
+            newItems: [existingA, existingB]
+        ))
+        XCTAssertFalse(RemoteTranscriptScrollStorage.isOlderPagePrepend(
+            oldItems: [existingA, existingB],
+            newItems: [older, newer, replacement]
+        ))
+
+        var follow = RemoteTranscriptFollowState()
+        XCTAssertTrue(follow.followsLatest)
+        follow.pauseFollowing()
+        XCTAssertFalse(follow.followsLatest)
+    }
+
+    @MainActor
+    func testTopPinAfterPrependPreventsFinalPageCompensationDrift() {
+        let storage = RemoteTranscriptScrollStorage()
+
+        // Arming prepend compensation first, then arming top pin (e.g. jumpToTop final page)
+        // must clear prepend compensation and bottom pin so geometry updates pin to .top instead.
+        storage.armPrependCompensation()
+        storage.deferPrependCompensation(heightDelta: 640)
+        storage.armTopPinAfterPrepend()
+
+        XCTAssertTrue(storage.isTopPinAfterPrependArmed)
+        XCTAssertFalse(storage.consumePrependCompensationPass())
+        XCTAssertFalse(storage.consumeBottomPinAfterPrepend())
+        XCTAssertEqual(storage.consumeDeferredPrependCompensationDelta(), 0)
+
+        // Single-shot consume pins to top once after layout, then disarms cleanly.
+        XCTAssertTrue(storage.consumeTopPinAfterPrepend())
+        XCTAssertFalse(storage.isTopPinAfterPrependArmed)
+        XCTAssertFalse(storage.consumeTopPinAfterPrepend())
+
+        // Prepend compensation allows multi-pass refinements and deferred delta accumulation.
+        storage.armPrependCompensation()
+        XCTAssertTrue(storage.consumePrependCompensationPass())
+        XCTAssertTrue(storage.consumePrependCompensationPass())
+        storage.deferPrependCompensation(heightDelta: 300)
+        storage.deferPrependCompensation(heightDelta: 120)
+        XCTAssertEqual(storage.consumeDeferredPrependCompensationDelta(), 420, accuracy: 0.01)
+        XCTAssertFalse(storage.consumePrependCompensationPass())
+
+        // Programmatic bottom scroll suppression flag activates and clears cleanly.
+        XCTAssertFalse(storage.isProgrammaticBottomScrollInFlight)
+        storage.beginProgrammaticBottomScroll(duration: .milliseconds(320))
+        XCTAssertTrue(storage.isProgrammaticBottomScrollInFlight)
+        storage.clearProgrammaticBottomScroll()
+        XCTAssertFalse(storage.isProgrammaticBottomScrollInFlight)
+    }
+
+    @MainActor
+    func testTranscriptStoreTracksWarmPrefetchAcrossRevisitsUntilReset() {
+        let store = RemoteTranscriptStore()
+        let sessionID = UUID()
+
+        XCTAssertFalse(store.hasCompletedWarmPrefetch(for: sessionID))
+        store.markWarmPrefetchCompleted(for: sessionID)
+        XCTAssertTrue(store.hasCompletedWarmPrefetch(for: sessionID))
+
+        store.reset()
+        XCTAssertFalse(store.hasCompletedWarmPrefetch(for: sessionID))
+    }
+
+    private func makeItem(sequenceIndex: Int) -> RemoteTranscriptItem {
+        RemoteTranscriptItem(
+            id: UUID(),
+            turnID: UUID(),
+            timestamp: Date(),
+            sequenceIndex: sequenceIndex,
+            kind: .conclusion,
+            semanticKind: .assistantAnswer,
+            role: "assistant",
+            text: "Message \(sequenceIndex)"
+        )
+    }
+}

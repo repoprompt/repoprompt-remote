@@ -83,6 +83,176 @@ struct RemoteTranscriptFollowState: Equatable {
         followsLatest = true
         showsNewActivity = false
     }
+
+    mutating func pauseFollowing() {
+        followsLatest = false
+    }
+}
+
+struct RemoteTranscriptQuickScrollState: Equatable {
+    static let autoHideDelay: Duration = .milliseconds(1800)
+
+    var isScrollable = false
+    var isNearTop = true
+    var isNearBottom = true
+    var hasMoreOlder = false
+    var showsNewActivity = false
+    var isUserScrolling = false
+    var isTemporarilyVisible = false
+    var isJumpingToTop = false
+
+    var showsTopButton: Bool {
+        ((isScrollable && !isNearTop) || hasMoreOlder) && (isTemporarilyVisible || isJumpingToTop)
+    }
+
+    var showsBottomButton: Bool {
+        (isScrollable && !isNearBottom && isTemporarilyVisible) || showsNewActivity
+    }
+
+    var isVisible: Bool {
+        showsTopButton || showsBottomButton
+    }
+
+    /// True when only new streaming activity needs attention while the user is idle.
+    var showsCompactNewActivityPill: Bool {
+        showsNewActivity && !showsTopButton && !isTemporarilyVisible
+    }
+
+    private var canRevealQuickScroll: Bool {
+        isScrollable || hasMoreOlder
+    }
+
+    mutating func updateScrollGeometry(
+        isScrollable: Bool,
+        isNearTop: Bool,
+        isNearBottom: Bool,
+        hasMoreOlder: Bool
+    ) {
+        self.isScrollable = isScrollable
+        self.isNearTop = isNearTop
+        self.isNearBottom = isNearBottom
+        self.hasMoreOlder = hasMoreOlder
+    }
+
+    mutating func setUserScrolling(_ scrolling: Bool) {
+        isUserScrolling = scrolling
+        if scrolling, canRevealQuickScroll {
+            isTemporarilyVisible = true
+        }
+    }
+
+    mutating func revealTemporarily() {
+        guard canRevealQuickScroll else { return }
+        isTemporarilyVisible = true
+    }
+
+    mutating func hideAfterInactivity() {
+        guard !isUserScrolling else { return }
+        isTemporarilyVisible = false
+    }
+
+    mutating func beginJumpToTop() {
+        isJumpingToTop = true
+        if canRevealQuickScroll {
+            isTemporarilyVisible = true
+        }
+    }
+
+    mutating func cancelJumpToTop() {
+        isJumpingToTop = false
+    }
+
+    mutating func handleJumpToBottom() {
+        isJumpingToTop = false
+        showsNewActivity = false
+        isNearBottom = true
+        isTemporarilyVisible = false
+    }
+
+    mutating func reset() {
+        self = Self()
+    }
+}
+
+enum RemoteTranscriptAutoPrefetchTrigger: Equatable {
+    case warmInitial(followsLatest: Bool, didWarmPrefetch: Bool)
+    case scrollMetrics(
+        distanceFromTop: CGFloat,
+        viewportHeight: CGFloat,
+        isScrollingUp: Bool,
+        followsLatest: Bool = false
+    )
+    case fallbackTopAppear(elementIndex: Int)
+}
+
+enum RemoteTranscriptAutoPrefetchPolicy {
+    static let minLookaheadDistance: CGFloat = 1200
+    static let lookaheadViewportMultiplier: CGFloat = 2.0
+    static let upwardLookaheadMultiplier: CGFloat = 1.5
+    static let fallbackTopAppearThreshold = 8
+
+    static func lookaheadDistance(viewportHeight: CGFloat) -> CGFloat {
+        max(viewportHeight * lookaheadViewportMultiplier, minLookaheadDistance)
+    }
+
+    static func upwardLookaheadDistance(viewportHeight: CGFloat) -> CGFloat {
+        lookaheadDistance(viewportHeight: viewportHeight) * upwardLookaheadMultiplier
+    }
+
+    static func shouldResetRetryGate(
+        distanceFromTop: CGFloat,
+        viewportHeight: CGFloat,
+        isScrollingUp: Bool
+    ) -> Bool {
+        !isScrollingUp && distanceFromTop > upwardLookaheadDistance(viewportHeight: viewportHeight)
+    }
+
+    static func shouldPrefetch(
+        trigger: RemoteTranscriptAutoPrefetchTrigger,
+        didInitialScroll: Bool,
+        isConnected: Bool,
+        hasMore: Bool,
+        olderPageState: RemoteTranscriptLoadState,
+        allowRetryAfterFailure: Bool = false
+    ) -> Bool {
+        guard didInitialScroll, isConnected, hasMore else { return false }
+
+        switch olderPageState {
+        case .idle:
+            break
+        case .loading:
+            return false
+        case .failed:
+            guard allowRetryAfterFailure else { return false }
+        }
+
+        switch trigger {
+        case let .warmInitial(followsLatest, didWarmPrefetch):
+            return followsLatest && !didWarmPrefetch
+        case let .scrollMetrics(distanceFromTop, viewportHeight, isScrollingUp, followsLatest):
+            if isScrollingUp {
+                return distanceFromTop <= upwardLookaheadDistance(viewportHeight: viewportHeight)
+            }
+            guard !followsLatest else { return false }
+            return distanceFromTop <= lookaheadDistance(viewportHeight: viewportHeight)
+        case let .fallbackTopAppear(elementIndex):
+            return elementIndex >= 0 && elementIndex < fallbackTopAppearThreshold
+        }
+    }
+
+    static func compensatedPrependY(
+        contentOffsetY: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat,
+        viewportHeight: CGFloat,
+        oldContentHeight: CGFloat,
+        newContentHeight: CGFloat
+    ) -> CGFloat {
+        let delta = max(0, newContentHeight - oldContentHeight)
+        let rawY = contentOffsetY + topInset + delta
+        let maxY = max(0, newContentHeight + topInset + bottomInset - viewportHeight)
+        return min(max(0, rawY), maxY)
+    }
 }
 
 /// Non-observable reference storage for high-frequency scroll metrics and visibility
@@ -93,24 +263,199 @@ final class RemoteTranscriptScrollStorage {
     var transcriptBottom: CGFloat?
     var viewportBottom: CGFloat = 0
     var isUserScrolling = false
+    var isUserInteracting = false
     var wantsFollowAfterScroll = false
+    var didWarmPrefetchForSession = false
+    var requireLeavingTopBeforeAutoRetry = false
+    var lastDistanceFromTop: CGFloat?
+    var lastViewportHeight: CGFloat?
+    var scrollToEdge18: ((Edge, Bool, Double) -> Void)?
+    var scrollToY18: ((CGFloat) -> Void)?
 
+    private var pendingPrependCompensationDeadline: ContinuousClock.Instant?
+    private var prependCompensationHasStarted = false
+    private var deferredPrependHeightDelta: CGFloat = 0
+    private var pendingBottomPinDeadline: ContinuousClock.Instant?
+    private var pendingTopPinDeadline: ContinuousClock.Instant?
+    private var programmaticBottomScrollDeadline: ContinuousClock.Instant?
     private var followScrollScheduled = false
+    private var quickScrollHideTask: Task<Void, Never>?
+    private var jumpToTopTask: Task<Void, Never>?
     private var sessionGeneration: UInt64 = 0
+
+    nonisolated static func isOlderPagePrepend(
+        oldItems: [RemoteTranscriptItem],
+        newItems: [RemoteTranscriptItem]
+    ) -> Bool {
+        guard let oldFirst = oldItems.first,
+              let newFirst = newItems.first,
+              newItems.count > oldItems.count,
+              oldFirst.id != newFirst.id
+        else { return false }
+        return newItems.contains { $0.id == oldFirst.id }
+    }
 
     func reset() {
         sessionGeneration &+= 1
         visibleItemIDs.removeAll(keepingCapacity: true)
         transcriptBottom = nil
         isUserScrolling = false
+        isUserInteracting = false
         wantsFollowAfterScroll = false
+        didWarmPrefetchForSession = false
+        requireLeavingTopBeforeAutoRetry = false
+        lastDistanceFromTop = nil
+        lastViewportHeight = nil
+        clearPendingPrependStates()
+        clearProgrammaticBottomScroll()
         followScrollScheduled = false
+        cancelQuickScrollAutoHide()
+        cancelJumpToTop()
+    }
+
+    func armPrependCompensation() {
+        pendingPrependCompensationDeadline = ContinuousClock.now + .milliseconds(600)
+        prependCompensationHasStarted = false
+        deferredPrependHeightDelta = 0
+        pendingBottomPinDeadline = nil
+        pendingTopPinDeadline = nil
+    }
+
+    /// Returns true while inside the prepend compensation window.
+    /// On the first geometry change, tightens the window to ~250ms so multi-pass
+    /// `LazyVStack` refinements can settle cleanly without leaking into later changes.
+    func consumePrependCompensationPass() -> Bool {
+        guard let deadline = pendingPrependCompensationDeadline else { return false }
+        let now = ContinuousClock.now
+        guard now <= deadline else {
+            pendingPrependCompensationDeadline = nil
+            prependCompensationHasStarted = false
+            return false
+        }
+        if !prependCompensationHasStarted {
+            prependCompensationHasStarted = true
+            pendingPrependCompensationDeadline = min(deadline, now + .milliseconds(250))
+        }
+        return true
+    }
+
+    func deferPrependCompensation(heightDelta: CGFloat) {
+        guard heightDelta > 0 else { return }
+        deferredPrependHeightDelta += heightDelta
+    }
+
+    func consumeDeferredPrependCompensationDelta() -> CGFloat {
+        let delta = deferredPrependHeightDelta
+        deferredPrependHeightDelta = 0
+        pendingPrependCompensationDeadline = nil
+        prependCompensationHasStarted = false
+        return delta
+    }
+
+    func armBottomPinAfterPrepend() {
+        pendingBottomPinDeadline = ContinuousClock.now + .milliseconds(600)
+        pendingPrependCompensationDeadline = nil
+        prependCompensationHasStarted = false
+        deferredPrependHeightDelta = 0
+        pendingTopPinDeadline = nil
+    }
+
+    func consumeBottomPinAfterPrepend() -> Bool {
+        guard let deadline = pendingBottomPinDeadline else { return false }
+        pendingBottomPinDeadline = nil
+        return ContinuousClock.now <= deadline
+    }
+
+    func armTopPinAfterPrepend() {
+        pendingTopPinDeadline = ContinuousClock.now + .milliseconds(600)
+        pendingPrependCompensationDeadline = nil
+        prependCompensationHasStarted = false
+        deferredPrependHeightDelta = 0
+        pendingBottomPinDeadline = nil
+    }
+
+    var isTopPinAfterPrependArmed: Bool {
+        guard let deadline = pendingTopPinDeadline else { return false }
+        if ContinuousClock.now <= deadline {
+            return true
+        }
+        pendingTopPinDeadline = nil
+        return false
+    }
+
+    func consumeTopPinAfterPrepend() -> Bool {
+        guard let deadline = pendingTopPinDeadline else { return false }
+        pendingTopPinDeadline = nil
+        return ContinuousClock.now <= deadline
+    }
+
+    func clearPendingPrependStates() {
+        pendingPrependCompensationDeadline = nil
+        prependCompensationHasStarted = false
+        deferredPrependHeightDelta = 0
+        pendingBottomPinDeadline = nil
+        pendingTopPinDeadline = nil
+    }
+
+    func beginProgrammaticBottomScroll(duration: Duration = .milliseconds(320)) {
+        programmaticBottomScrollDeadline = ContinuousClock.now + duration
+    }
+
+    var isProgrammaticBottomScrollInFlight: Bool {
+        guard let deadline = programmaticBottomScrollDeadline else { return false }
+        if ContinuousClock.now <= deadline {
+            return true
+        }
+        programmaticBottomScrollDeadline = nil
+        return false
+    }
+
+    func clearProgrammaticBottomScroll() {
+        programmaticBottomScrollDeadline = nil
+    }
+
+    func scheduleQuickScrollAutoHide(
+        delay: Duration = RemoteTranscriptQuickScrollState.autoHideDelay,
+        onHide: @escaping @MainActor () -> Void
+    ) {
+        quickScrollHideTask?.cancel()
+        let generation = sessionGeneration
+        quickScrollHideTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled, self.sessionGeneration == generation else { return }
+            self.quickScrollHideTask = nil
+            onHide()
+        }
+    }
+
+    func cancelQuickScrollAutoHide() {
+        quickScrollHideTask?.cancel()
+        quickScrollHideTask = nil
+    }
+
+    func startJumpToTop(_ operation: @escaping @MainActor () async -> Void) {
+        jumpToTopTask?.cancel()
+        let generation = sessionGeneration
+        jumpToTopTask = Task { @MainActor [weak self] in
+            await operation()
+            guard let self, self.sessionGeneration == generation else { return }
+            self.jumpToTopTask = nil
+        }
+    }
+
+    func cancelJumpToTop() {
+        jumpToTopTask?.cancel()
+        jumpToTopTask = nil
     }
 
     func scheduleFollowScroll(
         reduceMotion: Bool,
         shouldFollow: @escaping @MainActor () -> Bool,
-        perform: @escaping @MainActor () -> Void
+        perform: @escaping @MainActor (_ animated: Bool) -> Void
     ) {
         guard !followScrollScheduled else { return }
         followScrollScheduled = true
@@ -119,13 +464,7 @@ final class RemoteTranscriptScrollStorage {
             guard let self, self.sessionGeneration == generation else { return }
             self.followScrollScheduled = false
             guard shouldFollow() else { return }
-            if reduceMotion {
-                perform()
-            } else {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    perform()
-                }
-            }
+            perform(!reduceMotion)
         }
     }
 }
@@ -146,18 +485,83 @@ struct RemoteTranscriptViewportBottomPreferenceKey: PreferenceKey {
     }
 }
 
-@available(iOS 18.0, *)
 struct RemoteTranscriptScrollMetrics: Equatable {
-    let isNearBottom: Bool
+    static let topTolerance: CGFloat = 80
+    static let scrollableHeightMultiplier: CGFloat = 1.15
+
+    let contentOffsetY: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
     let contentHeight: CGFloat
     let viewportHeight: CGFloat
-    let bottomInset: CGFloat
+    let visibleViewportHeight: CGFloat
+    let distanceFromTop: CGFloat
+    let distanceFromBottom: CGFloat
+    let isNearTop: Bool
+    let isNearBottom: Bool
+    let isScrollable: Bool
 
-    init(_ geometry: ScrollGeometry) {
-        contentHeight = geometry.contentSize.height
-        viewportHeight = geometry.containerSize.height
-        bottomInset = geometry.contentInsets.bottom
+    static func visibleViewportHeight(
+        viewportHeight: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat
+    ) -> CGFloat {
+        max(1, viewportHeight - topInset - bottomInset)
+    }
+
+    static func isContentScrollable(
+        contentHeight: CGFloat,
+        viewportHeight: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat
+    ) -> Bool {
+        let visibleHeight = visibleViewportHeight(
+            viewportHeight: viewportHeight,
+            topInset: topInset,
+            bottomInset: bottomInset
+        )
+        return contentHeight > visibleHeight * scrollableHeightMultiplier
+    }
+
+    init(
+        contentOffsetY: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat,
+        contentHeight: CGFloat,
+        viewportHeight: CGFloat,
+        visibleRectMaxY: CGFloat? = nil
+    ) {
+        self.contentOffsetY = contentOffsetY
+        self.topInset = topInset
+        self.bottomInset = bottomInset
+        self.contentHeight = contentHeight
+        self.viewportHeight = viewportHeight
+        let resolvedVisibleHeight = Self.visibleViewportHeight(
+            viewportHeight: viewportHeight,
+            topInset: topInset,
+            bottomInset: bottomInset
+        )
+        visibleViewportHeight = resolvedVisibleHeight
+        distanceFromTop = max(0, contentOffsetY + topInset)
         // The visible rect spans the full scroll view, including the composer inset.
-        isNearBottom = contentHeight + bottomInset - geometry.visibleRect.maxY <= RemoteTranscriptFollowState.bottomTolerance
+        let resolvedMaxY = visibleRectMaxY ?? (contentOffsetY + viewportHeight)
+        distanceFromBottom = max(0, contentHeight + bottomInset - resolvedMaxY)
+        isNearTop = distanceFromTop <= Self.topTolerance
+        isNearBottom = distanceFromBottom <= RemoteTranscriptFollowState.bottomTolerance
+        isScrollable = contentHeight > resolvedVisibleHeight * Self.scrollableHeightMultiplier
+    }
+}
+
+@available(iOS 18.0, *)
+extension RemoteTranscriptScrollMetrics {
+    init(_ geometry: ScrollGeometry) {
+        self.init(
+            contentOffsetY: geometry.visibleRect.minY,
+            topInset: geometry.contentInsets.top,
+            bottomInset: geometry.contentInsets.bottom,
+            contentHeight: geometry.contentSize.height,
+            viewportHeight: geometry.containerSize.height,
+            visibleRectMaxY: geometry.visibleRect.maxY
+        )
     }
 }

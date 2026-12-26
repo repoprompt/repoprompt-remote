@@ -17,7 +17,9 @@ final class RemoteTranscriptStore {
     @ObservationIgnored private var transcriptLatestTasks: [UUID: TaskSlot] = [:]
     @ObservationIgnored private var transcriptOlderTasks: [UUID: TaskSlot] = [:]
     @ObservationIgnored private var transcriptDetailTasks: [UUID: TaskSlot] = [:]
+    @ObservationIgnored private var olderPageWaiters: [UUID: [UUID: CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored private(set) var knownTranscriptRevisions: [UUID: UInt64] = [:]
+    @ObservationIgnored private var warmPrefetchedSessionIDs: Set<UUID> = []
     @ObservationIgnored private var timelineAccessOrder: [UUID] = []
     @ObservationIgnored private let maxCachedTimelines: Int
 
@@ -30,6 +32,9 @@ final class RemoteTranscriptStore {
         transcriptLatestTasks.values.forEach { $0.task.cancel() }
         transcriptOlderTasks.values.forEach { $0.task.cancel() }
         transcriptDetailTasks.values.forEach { $0.task.cancel() }
+        olderPageWaiters.values.forEach { waiters in
+            waiters.values.forEach { $0.resume() }
+        }
     }
 
     var transcriptItemsBySessionID: [UUID: [RemoteTranscriptItem]] {
@@ -55,6 +60,14 @@ final class RemoteTranscriptStore {
 
     func transcriptHasMore(for sessionID: UUID) -> Bool {
         transcriptTimelinesBySessionID[sessionID]?.hasOlder == true
+    }
+
+    func hasCompletedWarmPrefetch(for sessionID: UUID) -> Bool {
+        warmPrefetchedSessionIDs.contains(sessionID)
+    }
+
+    func markWarmPrefetchCompleted(for sessionID: UUID) {
+        warmPrefetchedSessionIDs.insert(sessionID)
     }
 
     func hasActiveTask(for sessionID: UUID, kind: RemoteTranscriptLoadKind) -> Bool {
@@ -172,9 +185,13 @@ final class RemoteTranscriptStore {
         for sessionID: UUID,
         gateway: (any RemoteGatewayTransport)?,
         visibleSessionID: UUID?,
-        onError: @escaping (String) -> Void
+        onError: @escaping (String) -> Void,
+        onCompletion: ((Bool) -> Void)? = nil
     ) {
-        guard let timeline = transcriptTimelinesBySessionID[sessionID], timeline.hasOlder else { return }
+        guard let timeline = transcriptTimelinesBySessionID[sessionID], timeline.hasOlder else {
+            onCompletion?(false)
+            return
+        }
         let usesLegacyPaging = timeline.isLegacyPaging
         let legacyAfter = timeline.legacyNextSequenceIndex
         let recentCursor = timeline.olderCursor
@@ -182,23 +199,36 @@ final class RemoteTranscriptStore {
         // Validate cursor BEFORE transitioning `olderPageState` to `.loading` so it
         // can never get stuck in `.loading` on an early return.
         if usesLegacyPaging {
-            guard legacyAfter != nil else { return }
+            guard legacyAfter != nil else {
+                onCompletion?(false)
+                return
+            }
         } else {
-            guard recentCursor != nil else { return }
+            guard recentCursor != nil else {
+                onCompletion?(false)
+                return
+            }
         }
 
         // Cancel only a prior `.older` fetch — keep live `.latest` refreshes running.
         transcriptOlderTasks[sessionID]?.task.cancel()
         transcriptOlderTasks[sessionID] = nil
+        resumeAllOlderPageWaiters(for: sessionID)
         touch(sessionID: sessionID)
         let generation = beginTranscriptLoad(.older, for: sessionID)
         let token = UUID()
         let task = Task { [weak self, weak gateway] in
-            guard let self else { return }
+            guard let self else {
+                onCompletion?(false)
+                return
+            }
+            var succeeded = false
             defer {
                 if self.transcriptOlderTasks[sessionID]?.token == token {
                     self.transcriptOlderTasks[sessionID] = nil
+                    self.resumeAllOlderPageWaiters(for: sessionID)
                 }
+                onCompletion?(succeeded)
             }
             do {
                 guard let gateway else { throw RemotePairingError.unavailableDesktop }
@@ -224,12 +254,33 @@ final class RemoteTranscriptStore {
                     for: sessionID,
                     visibleSessionID: visibleSessionID
                 )
+                succeeded = true
             } catch {
                 guard !RemoteErrorClassification.isExpectedCancellation(error) else { return }
                 failTranscriptLoad(error, kind: .older, generation: generation, for: sessionID, onError: onError)
             }
         }
         transcriptOlderTasks[sessionID] = TaskSlot(token: token, task: task)
+    }
+
+    /// Suspends until the currently active `.older` page load for `sessionID` finishes,
+    /// returning immediately if no load is active or if the calling task is cancelled.
+    func waitForActiveOlderPageLoad(for sessionID: UUID) async {
+        guard transcriptOlderTasks[sessionID] != nil, !Task.isCancelled else { return }
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                guard transcriptOlderTasks[sessionID] != nil, !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                olderPageWaiters[sessionID, default: [:]][waiterID] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resumeOlderPageWaiter(sessionID: sessionID, waiterID: waiterID)
+            }
+        }
     }
 
     func refreshLatestTranscript(
@@ -403,6 +454,7 @@ final class RemoteTranscriptStore {
         transcriptLatestTasks = [:]
         transcriptOlderTasks = [:]
         transcriptDetailTasks = [:]
+        resumeAllOlderPageWaiters()
         if !transcriptDetailStates.isEmpty { transcriptDetailStates = [:] }
         for sessionID in Array(transcriptTimelinesBySessionID.keys) {
             guard var timeline = transcriptTimelinesBySessionID[sessionID] else { continue }
@@ -415,6 +467,7 @@ final class RemoteTranscriptStore {
         cancelAllTasks()
         if !transcriptTimelinesBySessionID.isEmpty { transcriptTimelinesBySessionID = [:] }
         knownTranscriptRevisions = [:]
+        warmPrefetchedSessionIDs = []
         timelineAccessOrder = []
     }
 
@@ -512,7 +565,9 @@ final class RemoteTranscriptStore {
         if !result.invalidatedDetailIDs.isEmpty {
             invalidateDetailStates(for: result.invalidatedDetailIDs)
         }
-        if kind != .older, let loadedRevision = timeline.loadedRevision {
+        if kind == .older {
+            warmPrefetchedSessionIDs.insert(sessionID)
+        } else if let loadedRevision = timeline.loadedRevision {
             recordKnownRevision(loadedRevision, for: sessionID)
         }
         touch(sessionID: sessionID)
@@ -528,6 +583,9 @@ final class RemoteTranscriptStore {
     ) {
         var timeline = transcriptTimelinesBySessionID[sessionID] ?? RemoteTranscriptTimelineState()
         guard timeline.fail(error.localizedDescription, kind: kind, generation: generation) else { return }
+        if kind == .older {
+            warmPrefetchedSessionIDs.remove(sessionID)
+        }
         setTimeline(timeline, for: sessionID)
         onError("Transcript unavailable: \(error.localizedDescription)")
     }
@@ -562,6 +620,7 @@ final class RemoteTranscriptStore {
                 continue
             }
             timelineAccessOrder.remove(at: idx)
+            warmPrefetchedSessionIDs.remove(candidate)
             if let removed = transcriptTimelinesBySessionID.removeValue(forKey: candidate) {
                 evictedItemIDs.formUnion(removed.itemsByID.keys)
             }
@@ -578,6 +637,28 @@ final class RemoteTranscriptStore {
         transcriptInitialTasks[sessionID] = nil
         transcriptLatestTasks[sessionID] = nil
         transcriptOlderTasks[sessionID] = nil
+        resumeAllOlderPageWaiters(for: sessionID)
+    }
+
+    private func resumeOlderPageWaiter(sessionID: UUID, waiterID: UUID) {
+        guard let continuation = olderPageWaiters[sessionID]?.removeValue(forKey: waiterID) else { return }
+        if olderPageWaiters[sessionID]?.isEmpty == true {
+            olderPageWaiters.removeValue(forKey: sessionID)
+        }
+        continuation.resume()
+    }
+
+    private func resumeAllOlderPageWaiters(for sessionID: UUID) {
+        guard let waiters = olderPageWaiters.removeValue(forKey: sessionID) else { return }
+        waiters.values.forEach { $0.resume() }
+    }
+
+    private func resumeAllOlderPageWaiters() {
+        let allWaiters = olderPageWaiters
+        olderPageWaiters = [:]
+        for waiters in allWaiters.values {
+            waiters.values.forEach { $0.resume() }
+        }
     }
 
     private func setTimeline(_ timeline: RemoteTranscriptTimelineState, for sessionID: UUID) {

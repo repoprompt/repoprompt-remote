@@ -214,6 +214,11 @@ final class RemoteConnectionSupervisor {
         if shouldMaintainConnection {
             startConnectionRecovery()
         } else {
+            // A cancelled dial shouldn't delay foreground recovery. Preserve
+            // the retry timer if a real failure already put us into backoff.
+            if isRecovering && !isSleepingForBackoff {
+                reconnectBackoff = RemoteConnectionBackoff()
+            }
             stopConnection()
         }
     }
