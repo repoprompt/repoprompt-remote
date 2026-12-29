@@ -42,10 +42,12 @@
 		7BB90B7C639FA3239901F959 /* RemoteAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04395513075E87717C94213B /* RemoteAppModel.swift */; };
 		8156B100843EBD97B318DD85 /* RemoteModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 250C1C86B3739F8F7AC51CFF /* RemoteModelCatalog.swift */; };
 		8EF71BB4FE36B5794B3CA69B /* RemoteTranscriptNarrativeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A622643A294B9CA1649EF49A /* RemoteTranscriptNarrativeViews.swift */; };
+		9057D6A2A05D662D6E5154D0 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AB05827E67D1A2AEE7F7DB8C /* PrivacyInfo.xcprivacy */; };
 		973821697418265C40064658 /* RemoteChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A6D60AC1F0128EFA0746FE8 /* RemoteChatView.swift */; };
 		9D7DE4E95E4892D2D5453FE2 /* RemoteUnpairCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB452D925881CC69C7A91866 /* RemoteUnpairCoordinator.swift */; };
 		9FE7746F3045F60D704F2C07 /* RemoteAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFD32A49F4538AF687DE1129 /* RemoteAppearance.swift */; };
 		A1FB73BC8F5F41CD7BE57F96 /* RemotePairingTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A19589CEF7F12540FA3F7E0 /* RemotePairingTelemetry.swift */; };
+		A52EAD9F466A61B0B8090631 /* AppBundleMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C2F897C2809AA6E85AC1ED3 /* AppBundleMetadataTests.swift */; };
 		AD8C846E223E165A5114BDBC /* RemotePairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA570CB291EFFF595B985E2 /* RemotePairing.swift */; };
 		B0DCBA5609B032B88F6E8153 /* RemoteSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53D5D115AA8C54714F7CAE5A /* RemoteSessionStore.swift */; };
 		BC4EDAB64EB0DA6E5E71D3AC /* RemoteNavigationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98803F425B5B478E6DE05486 /* RemoteNavigationCoordinator.swift */; };
@@ -138,6 +140,7 @@
 		5648AA3E2A17007C2B832EDB /* RemoteNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNotificationManager.swift; sourceTree = "<group>"; };
 		56F00D1D9CA144F589A3B128 /* RemoteSnapshotReducer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSnapshotReducer.swift; sourceTree = "<group>"; };
 		5772CF368AF643B724EF920C /* RemoteNavigationDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNavigationDrawer.swift; sourceTree = "<group>"; };
+		5C2F897C2809AA6E85AC1ED3 /* AppBundleMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBundleMetadataTests.swift; sourceTree = "<group>"; };
 		623851E6EB5BBAB2877B1159 /* RemoteCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCredentialStore.swift; sourceTree = "<group>"; };
 		68818421CD4AB81A0F39244D /* WorkspaceVoiceLaunchLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceVoiceLaunchLinkTests.swift; sourceTree = "<group>"; };
 		6A19589CEF7F12540FA3F7E0 /* RemotePairingTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePairingTelemetry.swift; sourceTree = "<group>"; };
@@ -159,6 +162,7 @@
 		A41690A75F0A8B58EE2B740F /* RemoteTranscriptPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptPresentationTests.swift; sourceTree = "<group>"; };
 		A622643A294B9CA1649EF49A /* RemoteTranscriptNarrativeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTranscriptNarrativeViews.swift; sourceTree = "<group>"; };
 		AA599E4CA9D19ACFBD900380 /* RemoteChatComposerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatComposerViews.swift; sourceTree = "<group>"; };
+		AB05827E67D1A2AEE7F7DB8C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AB452D925881CC69C7A91866 /* RemoteUnpairCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteUnpairCoordinator.swift; sourceTree = "<group>"; };
 		B2C6F2A38764CE8EF1A30C5C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB407EFAA70B76249F25CFD8 /* RemoteComposerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteComposerDraft.swift; sourceTree = "<group>"; };
@@ -212,6 +216,7 @@
 		44D73576A0464BA6423B36FC /* RepoPromptRemoteTests */ = {
 			isa = PBXGroup;
 			children = (
+				5C2F897C2809AA6E85AC1ED3 /* AppBundleMetadataTests.swift */,
 				3EEBC430636B0FDB1FCCF966 /* RemoteComposerDraftTests.swift */,
 				23BE5805AB980D68FB96809D /* RemoteIrohFoundationTests.swift */,
 				1A66CF0DAB228F6671866F11 /* RemoteModelCatalogTests.swift */,
@@ -274,6 +279,7 @@
 			children = (
 				B2C6F2A38764CE8EF1A30C5C /* Assets.xcassets */,
 				892148190E9B0247201AFB98 /* Info.plist */,
+				AB05827E67D1A2AEE7F7DB8C /* PrivacyInfo.xcprivacy */,
 				CFD32A49F4538AF687DE1129 /* RemoteAppearance.swift */,
 				04395513075E87717C94213B /* RemoteAppModel.swift */,
 				53671A8EB4D676B03E2D2877 /* RemoteAttachmentPicker.swift */,
@@ -445,6 +451,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5C6B73E7B6EF8356E33D87AD /* Assets.xcassets in Resources */,
+				9057D6A2A05D662D6E5154D0 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -537,6 +544,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A52EAD9F466A61B0B8090631 /* AppBundleMetadataTests.swift in Sources */,
 				DBEBBF877B07C2E6A3CD0F7B /* RemoteComposerDraftTests.swift in Sources */,
 				293ED8626CC7996DF368D834 /* RemoteIrohFoundationTests.swift in Sources */,
 				1493FC60DA243269CA595E37 /* RemoteModelCatalogTests.swift in Sources */,
@@ -637,7 +645,6 @@
 				CODE_SIGN_ENTITLEMENTS = Sources/RepoPromptRemote/RepoPromptRemote.Release.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Sources/RepoPromptRemote/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "RepoPrompt Remote";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -659,7 +666,6 @@
 				CODE_SIGN_ENTITLEMENTS = Sources/RepoPromptRemote/RepoPromptRemote.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Sources/RepoPromptRemote/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "RepoPrompt Remote";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
