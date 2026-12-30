@@ -8,6 +8,7 @@ struct RemoteWorkspaceVoiceView: View {
     @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @State private var saveForRecovery = false
 
     let selectedWorkspaceID: String?
 
@@ -33,6 +34,12 @@ struct RemoteWorkspaceVoiceView: View {
         _ = sessionStore.workspaces
         _ = sessionStore.agentCatalogMetadata
         return model.workspaceVoiceUnavailableReason(for: liveScope?.id)
+    }
+
+    private struct RecoveryQuery: Equatable {
+        let workspaceID: UUID?
+        let canQuery: Bool
+        let idle: Bool
     }
 
     var body: some View {
@@ -76,15 +83,17 @@ struct RemoteWorkspaceVoiceView: View {
             case .connected:
                 liveContent
                 HStack(spacing: 8) {
+                    let talking = voice.audioMode == .conversation
                     Button {
-                        voice.toggleMute()
+                        if talking { voice.pause() } else { voice.resume() }
                     } label: {
-                        Image(systemName: voice.isMuted ? "mic.slash.fill" : "mic.fill")
+                        Label(talking ? "Pause" : "Resume", systemImage: talking ? "pause.fill" : "mic.fill")
                             .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 70, minHeight: 44)
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel(voice.isMuted ? "Unmute microphone" : "Mute microphone")
+                    .disabled(!talking && voice.audioBlocked)
+                    .accessibilityHint(talking ? "Releases the microphone and pauses conversation" : "Turns the microphone back on")
                     endButton("End")
                 }
                 .padding(.horizontal, 12)
@@ -101,6 +110,11 @@ struct RemoteWorkspaceVoiceView: View {
         .font(.footnote)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .task(id: RecoveryQuery(workspaceID: liveScope?.id, canQuery: unavailableReason == nil, idle: !voice.isInCall && !voice.isEnding)) {
+            if !voice.isInCall, !voice.isEnding, let scope = liveScope {
+                await voice.loadRecovery(in: scope, model: model)
+            }
+        }
     }
 
     private var header: some View {
@@ -129,7 +143,29 @@ struct RemoteWorkspaceVoiceView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let scope = liveScope, unavailableReason == nil {
-                startButton(title, scope: scope)
+                if let recovery = voice.recovery, voice.recoveryWorkspaceID == scope.id {
+                    Text("Continue the interrupted conversation with fresh audio. Recovered calls are read-only.")
+                        .multilineTextAlignment(.center)
+                    Button("Resume") { voice.start(in: scope, model: model, resume: recovery.id) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(voice.isEnding)
+                    Button("Dismiss", role: .destructive) {
+                        Task { await voice.dismissRecovery(in: scope, model: model) }
+                    }
+                    .disabled(voice.isEnding)
+                } else {
+                    if sessionStore.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true {
+                        Toggle("Recover interrupted conversation", isOn: $saveForRecovery)
+                        if saveForRecovery {
+                            Text("Recent voice text is saved on your Mac for up to 24 hours. Don’t say passwords or other sensitive information.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    startButton(title, scope: scope)
+                }
+                if let error = voice.recoveryError, voice.recoveryWorkspaceID == scope.id {
+                    Text(error).foregroundStyle(.secondary)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -137,7 +173,7 @@ struct RemoteWorkspaceVoiceView: View {
 
     private func startButton(_ title: String, scope: RemoteWorkspaceVoiceController.Scope) -> some View {
         Button {
-            voice.start(in: scope, model: model)
+            voice.start(in: scope, model: model, saveForRecovery: saveForRecovery)
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: "mic.fill")
@@ -157,10 +193,11 @@ struct RemoteWorkspaceVoiceView: View {
     }
 
     private var activityLabel: String {
-        if let activity = voice.activity, activity != .listening {
-            return activity.displayLabel
+        switch voice.audioMode {
+        case .standby: "Standby · Microphone off"
+        case .announcement: "Playing an update · Microphone off"
+        case .conversation: voice.activity?.displayLabel ?? "Voice connected"
         }
-        return voice.isMuted ? "Microphone muted" : voice.activity?.displayLabel ?? "Voice connected"
     }
 
     private var workingChatLabel: String? {
@@ -196,6 +233,11 @@ struct RemoteWorkspaceVoiceView: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
+                        if let message = voice.audioMessage {
+                            Text(message)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.secondary)
+                        }
                         if let workingChatLabel {
                             Text(workingChatLabel)
                                 .font(.footnote)

@@ -35,6 +35,8 @@
 	<string>Connect to RepoPrompt on your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Talk to agents in the selected RepoPrompt workspace.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>RepoPromptSentryDSN</key>
 	<string>$(REPOPROMPT_SENTRY_DSN)</string>
 	<key>RepoPromptWorkspaceVoiceAppGroup</key>

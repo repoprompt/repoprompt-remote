@@ -30,11 +30,6 @@ struct RemoteMobileShell: View {
         navigation.selectedWorkspace(in: sessionStore, selectedWorkspaceID: selectedWorkspaceID)
     }
 
-    private var voiceWidgetSelection: WorkspaceVoiceWidgetSelection? {
-        guard sessionStore.snapshot != nil else { return nil }
-        return .init(workspaceName: selectedWorkspace?.name)
-    }
-
     private var chats: [RemoteChatListItem] {
         guard let workspaceID = selectedWorkspace?.workspaceID else { return [] }
         return sessionStore.chatList(for: workspaceID)
@@ -150,9 +145,6 @@ struct RemoteMobileShell: View {
             sidebarSearchQuery = ""
             navigation.reconcileWorkflowLaunch(hasSelectedWorkspace: workspaceID != nil)
             model.selectHistoryWorkspace(workspaceID)
-        }
-        .onChange(of: voiceWidgetSelection, initial: true) { _, selection in
-            selection?.publishToWidget()
         }
         .onChange(of: history?.entries) { _, _ in
             synchronizeSelection()

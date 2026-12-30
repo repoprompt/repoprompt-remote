@@ -16,6 +16,9 @@ public struct RemoteWorkspaceVoiceRequest: Codable, Sendable, Equatable {
         case start
         case status
         case end
+        case recovery
+        case resume
+        case dismissRecovery
     }
 
     public let action: Action
@@ -23,26 +26,39 @@ public struct RemoteWorkspaceVoiceRequest: Codable, Sendable, Equatable {
     public let workspaceID: UUID
     public let offerSDP: String?
     public let voice: RemoteWorkspaceVoicePreset?
+    public let clientInstanceID: UUID?
+    public let recoveryID: UUID?
+    public let saveForRecovery: Bool?
+
+    public var opensAudio: Bool { action == .start || action == .resume }
+    public var requiresVoiceConsent: Bool { opensAudio || action == .recovery }
 
     public init(
         action: Action, callID: UUID, workspaceID: UUID, offerSDP: String? = nil,
-        voice: RemoteWorkspaceVoicePreset? = nil
+        voice: RemoteWorkspaceVoicePreset? = nil, clientInstanceID: UUID? = nil,
+        recoveryID: UUID? = nil, saveForRecovery: Bool? = nil
     ) {
         self.action = action
         self.callID = callID
         self.workspaceID = workspaceID
         self.offerSDP = offerSDP
         self.voice = voice
+        self.clientInstanceID = clientInstanceID
+        self.recoveryID = recoveryID
+        self.saveForRecovery = saveForRecovery
     }
 
     public var isValid: Bool {
-        switch action {
-        case .start:
-            guard let offerSDP else { return false }
-            return offerSDP.hasPrefix("v=0") && offerSDP.utf8.count <= 64 * 1024
-        case .status, .end:
-            return offerSDP == nil && voice == nil
+        if opensAudio {
+            guard let offerSDP, offerSDP.hasPrefix("v=0"), offerSDP.utf8.count <= 64 * 1024 else { return false }
+            if action == .start {
+                return recoveryID == nil && (saveForRecovery != true || clientInstanceID != nil)
+            }
+            return voice == nil && clientInstanceID != nil && recoveryID != nil
+                && recoveryID != callID && saveForRecovery == nil
         }
+        guard offerSDP == nil, voice == nil, recoveryID == nil, saveForRecovery == nil else { return false }
+        return action == .recovery ? clientInstanceID != nil : clientInstanceID == nil
     }
 }
 
@@ -91,6 +107,17 @@ public enum RemoteWorkspaceVoiceActivity: String, Codable, Sendable {
     }
 }
 
+/// Metadata only. Conversation text never crosses the discovery RPC.
+public struct RemoteWorkspaceVoiceRecovery: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let updatedAt: Date
+
+    public init(id: UUID, updatedAt: Date) {
+        self.id = id
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct RemoteWorkspaceVoiceStatus: Codable, Sendable, Equatable {
     public enum Phase: String, Codable, Sendable {
         case connecting
@@ -107,6 +134,7 @@ public struct RemoteWorkspaceVoiceStatus: Codable, Sendable, Equatable {
     public let message: String?
     public let activity: RemoteWorkspaceVoiceActivity?
     public let workingChatID: UUID?
+    public let recovery: RemoteWorkspaceVoiceRecovery?
 
     public init(
         callID: UUID,
@@ -116,7 +144,8 @@ public struct RemoteWorkspaceVoiceStatus: Codable, Sendable, Equatable {
         lines: [RemoteWorkspaceVoiceLine] = [],
         message: String? = nil,
         activity: RemoteWorkspaceVoiceActivity? = nil,
-        workingChatID: UUID? = nil
+        workingChatID: UUID? = nil,
+        recovery: RemoteWorkspaceVoiceRecovery? = nil
     ) {
         self.callID = callID
         self.workspaceID = workspaceID
@@ -126,5 +155,6 @@ public struct RemoteWorkspaceVoiceStatus: Codable, Sendable, Equatable {
         self.message = message
         self.activity = activity
         self.workingChatID = workingChatID
+        self.recovery = recovery
     }
 }

@@ -38,6 +38,7 @@ targets:
               - rpremote
         UIBackgroundModes:
           - audio
+        NSSupportsLiveActivities: true
         RepoPromptSentryDSN: $(REPOPROMPT_SENTRY_DSN)
         RepoPromptWorkspaceVoiceAppGroup: $(REPOPROMPT_APP_GROUP)
         UISupportedInterfaceOrientations:
