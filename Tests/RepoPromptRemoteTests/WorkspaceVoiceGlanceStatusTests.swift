@@ -62,6 +62,6 @@ final class WorkspaceVoiceStartModeTests: XCTestCase {
         )
         XCTAssertEqual(mode.recovery, saved)
         XCTAssertEqual(mode.action(recover: true), .resume(saved.id))
-        XCTAssertEqual(mode.action(recover: false), .confirmDiscard(saved.id))
+        XCTAssertEqual(mode.action(recover: false), .start)
     }
 }

@@ -80,9 +80,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     @Published private(set) var recoveryError: String?
 
     private var clientInstanceID = UUID()
-    private var activeSupportsRecovery = false
     private var activeDeviceID: String?
-    private let pendingEnds = RemoteWorkspaceVoicePendingEnds()
 
     private weak var model: RemoteAppModel?
     private(set) var activeCallID: UUID? {
@@ -196,29 +194,15 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         }
     }
 
-    private func discoverRecovery(in scope: Scope, model: RemoteAppModel) async throws -> RemoteWorkspaceVoiceRecovery? {
-        try await flushIntentionalEnds(model: model)
+    func discoverRecovery(in scope: Scope, model: RemoteAppModel) async throws -> RemoteWorkspaceVoiceRecovery? {
         return try await model.workspaceVoice(.init(
             action: .recovery, callID: UUID(), workspaceID: scope.id, clientInstanceID: clientInstanceID
         )).recovery
     }
 
-    func retryIntentionalEnds(model: RemoteAppModel) async {
-        try? await flushIntentionalEnds(model: model)
-    }
-
-    private func flushIntentionalEnds(model: RemoteAppModel) async throws {
-        guard let deviceID = model.pairingCoordinator.storedCredential?.deviceID else { return }
-        for end in pendingEnds.forDevice(deviceID) {
-            guard model.pairingCoordinator.storedCredential?.deviceID == deviceID else { return }
-            _ = try await model.workspaceVoice(.init(action: .end, callID: end.callID, workspaceID: end.workspaceID))
-            pendingEnds.remove(end)
-        }
-    }
-
     func start(
-        in scope: Scope, model: RemoteAppModel, saveForRecovery: Bool = false,
-        resume: UUID? = nil, replacing: UUID? = nil, carPlayCallID: UUID? = nil
+        in scope: Scope, model: RemoteAppModel, resume: UUID? = nil,
+        carPlayCallID: UUID? = nil, offerContinuation: Bool = false
     ) {
         guard !isInCall, !isEnding else { return }
         if let reason = model.workspaceVoiceUnavailableReason(for: scope.id) {
@@ -228,8 +212,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
 
         let callID = carPlayCallID ?? UUID()
         let supportsRecovery = model.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true
-        guard (resume == nil && replacing == nil) || supportsRecovery else { return }
-        activeSupportsRecovery = supportsRecovery && (saveForRecovery || resume != nil)
+        guard resume == nil || supportsRecovery else { return }
         let deviceID = model.pairingCoordinator.storedCredential?.deviceID
         activeDeviceID = deviceID
         self.scope = scope
@@ -247,19 +230,17 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         operation = Task { [weak self, weak model] in
             guard let self, let model else { return }
             do {
-                if supportsRecovery {
+                // A deliberate fresh start never deletes history. Shortcut launches pause
+                // for a choice when there is a previous conversation in this workspace.
+                if supportsRecovery, resume != nil || offerContinuation {
                     let found = try await discoverRecovery(in: scope, model: model)
                     try Task.checkCancellation()
-                    if let found, found.id == replacing {
-                        // The user confirmed discarding this specific call. The Mac also
-                        // compares IDs so a newer checkpoint can never be deleted here.
-                        _ = try await model.workspaceVoice(.init(
-                            action: .dismissRecovery, callID: found.id, workspaceID: scope.id
-                        ))
-                        try Task.checkCancellation()
-                    } else if let found, found.id != resume {
-                        // Includes launches from shortcuts and widgets. Don't activate the microphone.
+                    guard activeCallID == callID, model.pairingCoordinator.storedCredential?.deviceID == deviceID
+                    else { throw RemoteWorkspaceVoiceConnectionError.peerUnavailable }
+                    if found?.id != resume {
                         activeCallID = nil
+                        activeDeviceID = nil
+                        isCarPlayCall = false
                         recoveryWorkspaceID = scope.id
                         recovery = found
                         recoveryError = nil
@@ -267,16 +248,12 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
                         model.setVoiceConnectionNeeded(false)
                         return
                     }
-                    if resume != nil, found == nil {
-                        recovery = nil
-                        throw RemoteWorkspaceVoiceConnectionError.endedByMac("The interrupted conversation is no longer available.")
-                    }
                 }
                 recovery = nil
                 recoveryError = nil
                 try await run(
                     callID: callID, scope: scope, model: model, supportsRecovery: supportsRecovery,
-                    saveForRecovery: saveForRecovery, resume: resume, deviceID: deviceID
+                    resume: resume, deviceID: deviceID
                 )
             } catch {
                 guard self.activeCallID == callID else { return }
@@ -405,10 +382,10 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     }
 
     func end() {
-        finish(.idle, intentional: true)
+        finish(.idle)
     }
 
-    private func finish(_ nextPhase: Phase, intentional: Bool = false) {
+    private func finish(_ nextPhase: Phase) {
         guard let callID = activeCallID, let scope else {
             if !isEnding { phase = nextPhase }
             return
@@ -443,25 +420,16 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         connectionMessage = nil
         phase = nextPhase
         let model = model
-        let supportsRecovery = activeSupportsRecovery
         let deviceID = activeDeviceID
         activeDeviceID = nil
-        activeSupportsRecovery = false
-        // Failure is not hangup. A new idle client epoch can discover the checkpoint
-        // even if the Mac has not yet expired this phone's prior peer lease.
         clientInstanceID = UUID()
-        guard intentional || !supportsRecovery else {
-            model?.setVoiceConnectionNeeded(false)
-            return
-        }
-        if supportsRecovery, let deviceID {
-            pendingEnds.add(.init(deviceID: deviceID, callID: callID, workspaceID: scope.id, createdAt: Date()))
-        }
         isEnding = true
         Task { [weak self, weak model] in
             if let model {
-                if supportsRecovery { await self?.retryIntentionalEnds(model: model) }
-                else { _ = try? await model.workspaceVoice(.init(action: .end, callID: callID, workspaceID: scope.id)) }
+                // End releases the media lease. The transcript stays on the Mac.
+                if model.pairingCoordinator.storedCredential?.deviceID == deviceID {
+                    _ = try? await model.workspaceVoice(.init(action: .end, callID: callID, workspaceID: scope.id))
+                }
                 model.setVoiceConnectionNeeded(false)
             }
             self?.isEnding = false
@@ -470,7 +438,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
 
     private func run(
         callID: UUID, scope: Scope, model: RemoteAppModel, supportsRecovery: Bool,
-        saveForRecovery: Bool, resume: UUID?, deviceID: String?
+        resume: UUID?, deviceID: String?
     ) async throws {
         guard model.pairingCoordinator.storedCredential?.deviceID == deviceID
         else { throw RemoteWorkspaceVoiceConnectionError.macUnavailable }
@@ -506,7 +474,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         var status = try await model.workspaceVoice(.init(
             action: resume == nil ? .start : .resume, callID: callID, workspaceID: scope.id, offerSDP: offer,
             clientInstanceID: supportsRecovery ? clientInstanceID : nil, recoveryID: resume,
-            saveForRecovery: supportsRecovery && resume == nil ? saveForRecovery : nil
+            saveForRecovery: supportsRecovery && resume == nil ? true : nil
         ))
 
         let clock = ContinuousClock()
@@ -638,45 +606,6 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
             return response.retryable == true
         }
         return false
-    }
-}
-
-/// Store only pairing/call/workspace IDs for an explicit End. A dropped End must not
-/// reappear as an interrupted conversation after the phone's own process restarts.
-@MainActor
-struct RemoteWorkspaceVoicePendingEnds {
-    struct Entry: Codable, Equatable {
-        let deviceID: String
-        let callID: UUID
-        let workspaceID: UUID
-        let createdAt: Date
-    }
-
-    var defaults: UserDefaults = .standard
-    private let key = "RepoPromptRemote.voicePendingEnds.v1"
-
-    private var entries: [Entry] {
-        get {
-            guard let data = defaults.data(forKey: key) else { return [] }
-            return ((try? JSONDecoder().decode([Entry].self, from: data)) ?? []).filter {
-                (0 ..< 48 * 60 * 60).contains(Date().timeIntervalSince($0.createdAt))
-            }
-        }
-        nonmutating set {
-            if newValue.isEmpty { defaults.removeObject(forKey: key) }
-            else { defaults.set(try? JSONEncoder().encode(newValue), forKey: key) }
-        }
-    }
-
-    func add(_ entry: Entry) {
-        entries = Array((entries.filter { $0.callID != entry.callID } + [entry]).suffix(16))
-    }
-
-    func remove(_ entry: Entry) { entries = entries.filter { $0 != entry } }
-    func forDevice(_ id: String) -> [Entry] {
-        let active = entries
-        entries = active
-        return active.filter { $0.deviceID == id }
     }
 }
 

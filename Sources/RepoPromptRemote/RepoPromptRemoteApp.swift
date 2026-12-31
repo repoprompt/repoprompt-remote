@@ -63,7 +63,6 @@ private struct RemoteAppSceneRoot: View {
             }
             .onChange(of: model.connectionState) { _, state in
                 if state == .unpaired { voice.end() }
-                if state == .connected { Task { await voice.retryIntentionalEnds(model: model) } }
             }
     }
 }

@@ -38,6 +38,7 @@ enum CarPlayVoiceStatus: String, CaseIterable {
 /// Bind the driver's tap to one workspace and one call, even across a pending template push.
 struct CarPlayVoiceRequest {
     let workspaceID: UUID
+    var resumeID: UUID?
     let callID = UUID()
     private(set) var started = false
 
@@ -62,6 +63,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var active = false
     private var subscriptions = Set<AnyCancellable>()
     private var lastDetail: String?
+    private var previousID: UUID?
+    private var queriedWorkspace: UUID?
+    private var historyTask: Task<Void, Never>?
     private var notice: String?
 
     func templateApplicationScene(
@@ -108,6 +112,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func deactivate() {
         active = false
+        updateHistory(nil)
         finish()
         model.setCarPlaySceneActive(false)
     }
@@ -143,12 +148,28 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         active && !voice.isInCall && !voice.isEnding && !voice.audioBlocked && eligibleScope != nil
     }
 
+    private func updateHistory(_ scope: RemoteWorkspaceVoiceController.Scope?) {
+        guard queriedWorkspace != scope?.id else { return }
+        historyTask?.cancel()
+        queriedWorkspace = scope?.id
+        previousID = nil
+        lastDetail = nil
+        guard let scope else { return }
+        historyTask = Task { [weak self, voice, model] in
+            let saved = try? await voice.discoverRecovery(in: scope, model: model)
+            guard !Task.isCancelled, let self, queriedWorkspace == scope.id else { return }
+            previousID = saved?.id
+            lastDetail = nil
+            refresh()
+        }
+    }
+
     private func refresh() {
         guard let root else { return }
+        updateHistory(canStart && model.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true ? eligibleScope : nil)
         if let request, request.started {
             guard request.owns(voice.activeCallID) else {
                 if case .failed = voice.phase { notice = "Couldn’t connect. Try again when parked." }
-                if voice.recovery != nil { notice = "Review recovery on iPhone when parked." }
                 finish()
                 return
             }
@@ -177,13 +198,25 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             self?.showControls()
             completion()
         }
-        root.updateSections([CPListSection(items: [item])])
+        var items = [item]
+        if let previousID, let queriedWorkspace {
+            let resume = CPListItem(text: "Continue previous conversation", detailText: nil, image: UIImage(systemName: "arrow.uturn.forward"))
+            resume.handler = { [weak self] _, completion in
+                if let self, self.queriedWorkspace == queriedWorkspace, self.previousID == previousID,
+                   self.eligibleScope?.id == queriedWorkspace {
+                    self.showControls(resumeID: previousID)
+                }
+                completion()
+            }
+            items.append(resume)
+        }
+        root.updateSections([CPListSection(items: items)])
     }
 
-    private func showControls() {
+    private func showControls(resumeID: UUID? = nil) {
         guard let controller, controls == nil, canStart, let scope = eligibleScope else { refresh(); return }
         notice = nil
-        let pending = CarPlayVoiceRequest(workspaceID: scope.id)
+        let pending = CarPlayVoiceRequest(workspaceID: scope.id, resumeID: resumeID)
         let template = makeTemplate(for: pending)
         controls = template
         request = pending
@@ -234,7 +267,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard canStart, let scope = eligibleScope,
               request?.begin(visible: active, eligibleWorkspace: scope.id) == true, let request
         else { finish(); return }
-        voice.start(in: scope, model: model, carPlayCallID: request.callID)
+        voice.start(in: scope, model: model, resume: request.resumeID, carPlayCallID: request.callID)
         refresh()
     }
 

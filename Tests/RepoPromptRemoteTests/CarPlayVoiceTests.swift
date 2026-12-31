@@ -35,7 +35,11 @@ final class CarPlayVoiceTests: XCTestCase {
 
     func testTapRequiresVisibleTemplateAndSameEligibleWorkspace() {
         let id = UUID()
-        var pending = CarPlayVoiceRequest(workspaceID: id)
+        let savedID = UUID()
+        XCTAssertNil(CarPlayVoiceRequest(workspaceID: id).resumeID)
+        var pending = CarPlayVoiceRequest(workspaceID: id, resumeID: savedID)
+        XCTAssertEqual(pending.resumeID, savedID)
+        XCTAssertNotEqual(pending.callID, savedID)
         XCTAssertFalse(pending.begin(visible: false, eligibleWorkspace: id))
         XCTAssertFalse(pending.begin(visible: true, eligibleWorkspace: nil))
         XCTAssertFalse(pending.begin(visible: true, eligibleWorkspace: UUID()))

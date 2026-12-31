@@ -4,7 +4,7 @@
 
 Use an iPhone on iOS 26.4 or later with a signed CarPlay build. On the phone, pair with a compatible Mac, enable Control authority, select a workspace, and run Workspace Voice once to grant microphone access. End the phone call before switching to the car.
 
-Connect to CarPlay and open RepoPrompt Remote. Tap **Start Workspace Voice**. The driver sees connection and voice status plus **Pause**, **Resume** and **End**. The workspace comes from the phone. No workspace names, chat text, file names, approvals or raw errors are rendered on the car screen. If setup or recovery is required, finish it on the phone while parked.
+Connect to CarPlay and open RepoPrompt Remote. Tap **Start Workspace Voice** for a fresh conversation. **Continue previous conversation** appears only when the paired Mac reports a transcript for the selected workspace. The driver sees connection and voice status plus **Pause**, **Resume** and **End**. The workspace comes from the phone. No workspace names, chat text, file names, approvals or raw errors are rendered on the car screen. If setup is required, finish it on the phone while parked.
 
 The scene shares the phone’s model and WebRTC controller. It checks access again when the voice template appears. It cannot take over a phone call. Back, losing the foreground, losing the template and disconnecting end only the call started by this scene. A route change or interruption never switches the microphone back on automatically. Standby announcements are suppressed for CarPlay calls.
 
@@ -25,6 +25,6 @@ The read-only Live Activity can appear on the CarPlay Dashboard on iOS 26 or lat
 
 ## Acceptance checks
 
-- Run the iOS tests on iOS 26.4 or newer. Check normal phone launch, a cold car launch, pairing, selected workspace changes, denied permission and interrupted-call recovery.
+- Run the iOS tests on iOS 26.4 or newer. Check normal phone launch, a cold car launch, pairing, selected workspace changes, denied permission and continuation after hangup and disconnection.
 - In [CarPlay Simulator](https://developer.apple.com/documentation/carplay/testing-your-app-in-carplay-simulator), test rapid taps, Back during connection, Siri End, loss of control authority, reconnect and an already active phone call. Verify the status, microphone indicator and single call lifetime.
 - On a parked head unit, check wired and wireless operation, locked-phone launch, touch and knob controls, two-way vehicle audio, music restoration, phone and navigation interruptions, app switching, unplug and replug. Simulator tests cannot verify physical audio routing.

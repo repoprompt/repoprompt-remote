@@ -1277,7 +1277,7 @@ final class RemoteStoreDecompositionTests: XCTestCase {
     }
 
     @MainActor
-    func testVoiceRefreshAndDiscardOnlyTargetTheMacResultTheUserSaw() async throws {
+    func testVoiceContinuationOnlyTargetsTheMacResultTheUserSaw() async throws {
         let transport = MockCandidateTransport()
         let workspace = RemoteWorkspaceSummary(workspaceID: UUID().uuidString, name: "Test", isOpen: true)
         let scope = try XCTUnwrap(RemoteWorkspaceVoiceController.Scope(workspace))
@@ -1307,12 +1307,17 @@ final class RemoteStoreDecompositionTests: XCTestCase {
         await voice.loadRecovery(in: scope, model: model)
         XCTAssertEqual(voice.recovery, original)
 
-        // A different conversation was saved while the confirmation was visible.
+        // A different conversation was saved after the toggle appeared.
         saved = .init(id: UUID(), updatedAt: Date())
-        voice.start(in: scope, model: model, replacing: original.id)
+        voice.start(in: scope, model: model, resume: original.id)
         await waitUntil { !voice.isInCall }
         XCTAssertEqual(voice.recovery, saved)
         XCTAssertEqual(actions, [.recovery, .recovery, .recovery])
+
+        voice.start(in: scope, model: model, offerContinuation: true)
+        await waitUntil { !voice.isInCall }
+        XCTAssertEqual(voice.recovery, saved)
+        XCTAssertEqual(actions, [.recovery, .recovery, .recovery, .recovery])
 
         saved = nil
         await voice.loadRecovery(in: scope, model: model)

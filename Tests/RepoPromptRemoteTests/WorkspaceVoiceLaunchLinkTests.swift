@@ -32,22 +32,3 @@ final class WorkspaceVoiceLaunchLinkTests: XCTestCase {
         }
     }
 }
-
-extension WorkspaceVoiceLaunchLinkTests {
-    @MainActor
-    func testIntentionalEndSurvivesPhoneReopenAndStaysScopedToPairing() async throws {
-        let suite = "voice-end-test-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let old = RemoteWorkspaceVoicePendingEnds(defaults: defaults)
-        let end = RemoteWorkspaceVoicePendingEnds.Entry(
-            deviceID: "paired-owner", callID: UUID(), workspaceID: UUID(), createdAt: Date()
-        )
-        old.add(end)
-        let restarted = RemoteWorkspaceVoicePendingEnds(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
-        XCTAssertEqual(restarted.forDevice("paired-owner"), [end])
-        XCTAssertTrue(restarted.forDevice("replacement-pairing").isEmpty)
-        restarted.remove(end)
-        XCTAssertTrue(old.forDevice("paired-owner").isEmpty)
-    }
-}

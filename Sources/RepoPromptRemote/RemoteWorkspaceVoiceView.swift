@@ -12,12 +12,11 @@ struct WorkspaceVoiceStartMode: Equatable {
     enum Action: Equatable {
         case start
         case resume(UUID)
-        case confirmDiscard(UUID)
     }
 
     func action(recover: Bool) -> Action {
         guard let recovery else { return .start }
-        return recover ? .resume(recovery.id) : .confirmDiscard(recovery.id)
+        return recover ? .resume(recovery.id) : .start
     }
 }
 
@@ -183,7 +182,7 @@ struct RemoteWorkspaceVoiceView: View {
                     recoveryWorkspaceID: voice.recoveryWorkspaceID,
                     recovery: checkedQuery == recoveryQuery ? voice.recovery : nil
                 )
-                CallControls(scope: scope, mode: mode, message: message, title: title, canSave: supportsRecovery)
+                CallControls(scope: scope, mode: mode, message: message, title: title)
                     .id(scope.id)
                     .id(mode.recovery?.id)
                     .disabled(voice.isEnding)
@@ -207,44 +206,21 @@ struct RemoteWorkspaceVoiceView: View {
         let mode: WorkspaceVoiceStartMode
         let message: String
         let title: String
-        let canSave: Bool
         @State private var recover = false
-        @State private var confirmDiscard = false
-        @State private var confirmSaving = false
 
         var body: some View {
             if let recovery = mode.recovery {
-                Toggle("Recover interrupted conversation", isOn: $recover)
-                Text("Last active \(recovery.updatedAt.formatted(.relative(presentation: .named))). Recovered calls are read-only.")
+                Toggle("Continue previous conversation", isOn: $recover)
+                Text("Last active \(recovery.updatedAt.formatted(.relative(presentation: .named))).")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                startButton
-                    .confirmationDialog("Discard the interrupted conversation?", isPresented: $confirmDiscard) {
-                        Button("Discard and start new", role: .destructive) {
-                            voice.start(in: scope, model: model, replacing: recovery.id)
-                        }
-                    } message: {
-                        Text("Starting a new call removes the saved conversation from your Mac.")
-                    }
             } else {
                 Text(message)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                startButton
-                    .contextMenu {
-                        if canSave {
-                            Button("Save text for this call…") { confirmSaving = true }
-                        }
-                    }
-                    .confirmationDialog("Save text for this call?", isPresented: $confirmSaving) {
-                        Button("Save and start voice") {
-                            voice.start(in: scope, model: model, saveForRecovery: true)
-                        }
-                    } message: {
-                        Text("Your Mac keeps recent conversation text for up to 24 hours so you can resume if interrupted. Avoid sharing sensitive information.")
-                    }
             }
+            startButton
         }
 
         private var startButton: some View {
@@ -252,7 +228,6 @@ struct RemoteWorkspaceVoiceView: View {
                 switch mode.action(recover: recover) {
                 case .start: voice.start(in: scope, model: model)
                 case let .resume(id): voice.start(in: scope, model: model, resume: id)
-                case .confirmDiscard: confirmDiscard = true
                 }
             } label: {
                 VStack(spacing: 6) {
@@ -261,7 +236,7 @@ struct RemoteWorkspaceVoiceView: View {
                         .foregroundStyle(.white)
                         .frame(width: 52, height: 52)
                         .background(Color.remoteWarmOrange, in: Circle())
-                    Text(recover ? "Resume voice" : title)
+                    Text(recover ? "Continue voice" : title)
                         .font(.footnote.weight(.semibold))
                 }
                 .foregroundStyle(.primary)
