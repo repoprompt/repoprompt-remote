@@ -40,24 +40,28 @@ final class WorkspaceVoiceGlanceStatusTests: XCTestCase {
 }
 
 final class WorkspaceVoiceStartModeTests: XCTestCase {
-    func testRecoverySupportAloneAlwaysStartsANewCall() {
-        let id = UUID()
-        XCTAssertEqual(WorkspaceVoiceStartMode(
-            workspaceID: id, supportsRecovery: true, recoveryWorkspaceID: id, recovery: nil
-        ), .newCall(canSave: true))
-    }
-
-    func testOnlyMatchingSavedConversationOffersResume() {
+    func testNoRecoveryToggleWithoutMatchingSavedText() {
         let id = UUID()
         let saved = RemoteWorkspaceVoiceRecovery(id: UUID(), updatedAt: Date())
-        XCTAssertEqual(WorkspaceVoiceStartMode(
+        for mode in [
+            WorkspaceVoiceStartMode(workspaceID: id, supportsRecovery: true, recoveryWorkspaceID: id, recovery: nil),
+            WorkspaceVoiceStartMode(workspaceID: id, supportsRecovery: true, recoveryWorkspaceID: UUID(), recovery: saved),
+            WorkspaceVoiceStartMode(workspaceID: id, supportsRecovery: false, recoveryWorkspaceID: id, recovery: saved)
+        ] {
+            XCTAssertNil(mode.recovery)
+            XCTAssertEqual(mode.action(recover: false), .start)
+            XCTAssertEqual(mode.action(recover: true), .start)
+        }
+    }
+
+    func testToggleTargetsOnlyTheConversationOfferedByTheMac() {
+        let id = UUID()
+        let saved = RemoteWorkspaceVoiceRecovery(id: UUID(), updatedAt: Date())
+        let mode = WorkspaceVoiceStartMode(
             workspaceID: id, supportsRecovery: true, recoveryWorkspaceID: id, recovery: saved
-        ), .interrupted(saved))
-        XCTAssertEqual(WorkspaceVoiceStartMode(
-            workspaceID: UUID(), supportsRecovery: true, recoveryWorkspaceID: id, recovery: saved
-        ), .newCall(canSave: true))
-        XCTAssertEqual(WorkspaceVoiceStartMode(
-            workspaceID: id, supportsRecovery: false, recoveryWorkspaceID: id, recovery: saved
-        ), .newCall(canSave: false))
+        )
+        XCTAssertEqual(mode.recovery, saved)
+        XCTAssertEqual(mode.action(recover: true), .resume(saved.id))
+        XCTAssertEqual(mode.action(recover: false), .confirmDiscard(saved.id))
     }
 }

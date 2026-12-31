@@ -196,19 +196,6 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         }
     }
 
-    func dismissRecovery(in scope: Scope, model: RemoteAppModel) async {
-        guard let recovery, recoveryWorkspaceID == scope.id, !isInCall, !isEnding else { return }
-        isEnding = true
-        defer { isEnding = false }
-        do {
-            _ = try await model.workspaceVoice(.init(action: .dismissRecovery, callID: recovery.id, workspaceID: scope.id))
-            if self.recovery?.id == recovery.id { self.recovery = nil }
-            recoveryError = nil
-        } catch {
-            recoveryError = error.localizedDescription
-        }
-    }
-
     private func discoverRecovery(in scope: Scope, model: RemoteAppModel) async throws -> RemoteWorkspaceVoiceRecovery? {
         try await flushIntentionalEnds(model: model)
         return try await model.workspaceVoice(.init(
@@ -231,7 +218,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
 
     func start(
         in scope: Scope, model: RemoteAppModel, saveForRecovery: Bool = false,
-        resume: UUID? = nil, carPlayCallID: UUID? = nil
+        resume: UUID? = nil, replacing: UUID? = nil, carPlayCallID: UUID? = nil
     ) {
         guard !isInCall, !isEnding else { return }
         if let reason = model.workspaceVoiceUnavailableReason(for: scope.id) {
@@ -241,7 +228,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
 
         let callID = carPlayCallID ?? UUID()
         let supportsRecovery = model.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true
-        guard resume == nil || supportsRecovery else { return }
+        guard (resume == nil && replacing == nil) || supportsRecovery else { return }
         activeSupportsRecovery = supportsRecovery && (saveForRecovery || resume != nil)
         let deviceID = model.pairingCoordinator.storedCredential?.deviceID
         activeDeviceID = deviceID
@@ -263,7 +250,14 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
                 if supportsRecovery {
                     let found = try await discoverRecovery(in: scope, model: model)
                     try Task.checkCancellation()
-                    if let found, found.id != resume {
+                    if let found, found.id == replacing {
+                        // The user confirmed discarding this specific call. The Mac also
+                        // compares IDs so a newer checkpoint can never be deleted here.
+                        _ = try await model.workspaceVoice(.init(
+                            action: .dismissRecovery, callID: found.id, workspaceID: scope.id
+                        ))
+                        try Task.checkCancellation()
+                    } else if let found, found.id != resume {
                         // Includes launches from shortcuts and widgets. Don't activate the microphone.
                         activeCallID = nil
                         recoveryWorkspaceID = scope.id

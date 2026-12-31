@@ -1,17 +1,23 @@
 import RepoPromptRemoteProtocol
 import SwiftUI
 
-/// A Mac that supports saving calls does not necessarily have a call to resume.
-enum WorkspaceVoiceStartMode: Equatable {
-    case newCall(canSave: Bool)
-    case interrupted(RemoteWorkspaceVoiceRecovery)
+/// Only a completed lookup for this workspace can supply the toggle's recovery ID.
+struct WorkspaceVoiceStartMode: Equatable {
+    let recovery: RemoteWorkspaceVoiceRecovery?
 
     init(workspaceID: UUID, supportsRecovery: Bool, recoveryWorkspaceID: UUID?, recovery: RemoteWorkspaceVoiceRecovery?) {
-        if supportsRecovery, recoveryWorkspaceID == workspaceID, let recovery {
-            self = .interrupted(recovery)
-        } else {
-            self = .newCall(canSave: supportsRecovery)
-        }
+        self.recovery = supportsRecovery && recoveryWorkspaceID == workspaceID ? recovery : nil
+    }
+
+    enum Action: Equatable {
+        case start
+        case resume(UUID)
+        case confirmDiscard(UUID)
+    }
+
+    func action(recover: Bool) -> Action {
+        guard let recovery else { return .start }
+        return recover ? .resume(recovery.id) : .confirmDiscard(recovery.id)
     }
 }
 
@@ -24,6 +30,7 @@ struct RemoteWorkspaceVoiceView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var checkedQuery: RecoveryQuery?
     let selectedWorkspaceID: String?
 
     /// Resolves the active voice scope reactively from `sessionStore` so reconnects,
@@ -129,16 +136,23 @@ struct RemoteWorkspaceVoiceView: View {
         .font(.footnote)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .task(id: RecoveryQuery(
+        .task(id: recoveryQuery) {
+            let query = recoveryQuery
+            checkedQuery = nil
+            guard query.foreground, query.idle, query.canQuery, let scope = liveScope else { return }
+            await voice.loadRecovery(in: scope, model: model)
+            guard !Task.isCancelled, query == recoveryQuery else { return }
+            checkedQuery = query
+        }
+    }
+
+    private var recoveryQuery: RecoveryQuery {
+        RecoveryQuery(
             workspaceID: liveScope?.id,
             canQuery: supportsRecovery && unavailableReason == nil,
             foreground: scenePhase == .active,
             idle: !voice.isInCall && !voice.isEnding
-        )) {
-            if scenePhase == .active, !voice.isInCall, !voice.isEnding, let scope = liveScope {
-                await voice.loadRecovery(in: scope, model: model)
-            }
-        }
+        )
     }
 
     private var header: some View {
@@ -163,37 +177,17 @@ struct RemoteWorkspaceVoiceView: View {
     private func startContent(message: String, title: String) -> some View {
         VStack(spacing: 12) {
             if let scope = liveScope, unavailableReason == nil {
-                switch WorkspaceVoiceStartMode(
+                let mode = WorkspaceVoiceStartMode(
                     workspaceID: scope.id,
                     supportsRecovery: supportsRecovery,
                     recoveryWorkspaceID: voice.recoveryWorkspaceID,
-                    recovery: voice.recovery
-                ) {
-                case let .interrupted(recovery):
-                    Text("Interrupted conversation")
-                        .font(.headline)
-                    Text("Last active \(recovery.updatedAt.formatted(.relative(presentation: .named))). Resume with fresh audio in read-only mode.")
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Resume") { voice.start(in: scope, model: model, resume: recovery.id) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(voice.isEnding)
-                    Button("Dismiss", role: .destructive) {
-                        Task { await voice.dismissRecovery(in: scope, model: model) }
-                    }
-                    .disabled(voice.isEnding)
-                case let .newCall(canSave):
-                    Text(message)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    NewCallControls(title: title, canSave: canSave) { save in
-                        voice.start(in: scope, model: model, saveForRecovery: save)
-                    }
+                    recovery: checkedQuery == recoveryQuery ? voice.recovery : nil
+                )
+                CallControls(scope: scope, mode: mode, message: message, title: title, canSave: supportsRecovery)
                     .id(scope.id)
+                    .id(mode.recovery?.id)
                     .disabled(voice.isEnding)
-                }
-                if supportsRecovery, let error = voice.recoveryError, voice.recoveryWorkspaceID == scope.id {
+                if checkedQuery == recoveryQuery, let error = voice.recoveryError, voice.recoveryWorkspaceID == scope.id {
                     Text(error).foregroundStyle(.secondary)
                 }
             } else {
@@ -206,16 +200,60 @@ struct RemoteWorkspaceVoiceView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Keep consent local to one start screen. Starting a call or switching workspaces resets it.
-    private struct NewCallControls: View {
+    private struct CallControls: View {
+        @EnvironmentObject private var model: RemoteAppModel
+        @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
+        let scope: RemoteWorkspaceVoiceController.Scope
+        let mode: WorkspaceVoiceStartMode
+        let message: String
         let title: String
         let canSave: Bool
-        let start: (Bool) -> Void
-        @State private var saveForRecovery = false
+        @State private var recover = false
+        @State private var confirmDiscard = false
+        @State private var confirmSaving = false
 
         var body: some View {
+            if let recovery = mode.recovery {
+                Toggle("Recover interrupted conversation", isOn: $recover)
+                Text("Last active \(recovery.updatedAt.formatted(.relative(presentation: .named))). Recovered calls are read-only.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                startButton
+                    .confirmationDialog("Discard the interrupted conversation?", isPresented: $confirmDiscard) {
+                        Button("Discard and start new", role: .destructive) {
+                            voice.start(in: scope, model: model, replacing: recovery.id)
+                        }
+                    } message: {
+                        Text("Starting a new call removes the saved conversation from your Mac.")
+                    }
+            } else {
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                startButton
+                    .contextMenu {
+                        if canSave {
+                            Button("Save text for this call…") { confirmSaving = true }
+                        }
+                    }
+                    .confirmationDialog("Save text for this call?", isPresented: $confirmSaving) {
+                        Button("Save and start voice") {
+                            voice.start(in: scope, model: model, saveForRecovery: true)
+                        }
+                    } message: {
+                        Text("Your Mac keeps recent conversation text for up to 24 hours so you can resume if interrupted. Avoid sharing sensitive information.")
+                    }
+            }
+        }
+
+        private var startButton: some View {
             Button {
-                start(canSave && saveForRecovery)
+                switch mode.action(recover: recover) {
+                case .start: voice.start(in: scope, model: model)
+                case let .resume(id): voice.start(in: scope, model: model, resume: id)
+                case .confirmDiscard: confirmDiscard = true
+                }
             } label: {
                 VStack(spacing: 6) {
                     Image(systemName: "mic.fill")
@@ -223,7 +261,7 @@ struct RemoteWorkspaceVoiceView: View {
                         .foregroundStyle(.white)
                         .frame(width: 52, height: 52)
                         .background(Color.remoteWarmOrange, in: Circle())
-                    Text(title)
+                    Text(recover ? "Resume voice" : title)
                         .font(.footnote.weight(.semibold))
                 }
                 .foregroundStyle(.primary)
@@ -231,17 +269,6 @@ struct RemoteWorkspaceVoiceView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if canSave {
-                DisclosureGroup(saveForRecovery ? "Call options · Saving on" : "Call options") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Save this call for recovery", isOn: $saveForRecovery)
-                        Text("If the call drops, you can resume it. Your Mac keeps recent conversation text for up to 24 hours. Avoid sharing sensitive information.")
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 6)
-                }
-            }
         }
     }
 

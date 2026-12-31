@@ -1277,6 +1277,50 @@ final class RemoteStoreDecompositionTests: XCTestCase {
     }
 
     @MainActor
+    func testVoiceRefreshAndDiscardOnlyTargetTheMacResultTheUserSaw() async throws {
+        let transport = MockCandidateTransport()
+        let workspace = RemoteWorkspaceSummary(workspaceID: UUID().uuidString, name: "Test", isOpen: true)
+        let scope = try XCTUnwrap(RemoteWorkspaceVoiceController.Scope(workspace))
+        transport.snapshotQueue = [.init(
+            desktop: .init(instanceID: "desktop", displayName: "Mac", appVersion: "test", isAvailable: true),
+            connection: .init(state: .connected),
+            authorization: .init(defaultLevel: .control),
+            workspaces: [workspace],
+            agentCatalogMetadata: .init(supportsWorkspaceVoice: true, supportsWorkspaceVoiceRecovery: true)
+        )]
+        let model = makeModel(store: InMemoryCredentialStore(record: .paired(makeCredential())), open: { _, _, _, _ in transport })
+        defer { model.disconnect() }
+        await waitUntil { model.connectionState == .connected }
+
+        let voice = RemoteWorkspaceVoiceController()
+        var saved: RemoteWorkspaceVoiceRecovery?
+        var actions: [RemoteWorkspaceVoiceRequest.Action] = []
+        transport.onVoice = { request in
+            actions.append(request.action)
+            XCTAssertEqual(request.workspaceID, scope.id)
+            return .init(callID: request.callID, workspaceID: request.workspaceID, phase: .ended, recovery: saved)
+        }
+        await voice.loadRecovery(in: scope, model: model)
+        XCTAssertNil(voice.recovery)
+        let original = RemoteWorkspaceVoiceRecovery(id: UUID(), updatedAt: Date())
+        saved = original
+        await voice.loadRecovery(in: scope, model: model)
+        XCTAssertEqual(voice.recovery, original)
+
+        // A different conversation was saved while the confirmation was visible.
+        saved = .init(id: UUID(), updatedAt: Date())
+        voice.start(in: scope, model: model, replacing: original.id)
+        await waitUntil { !voice.isInCall }
+        XCTAssertEqual(voice.recovery, saved)
+        XCTAssertEqual(actions, [.recovery, .recovery, .recovery])
+
+        saved = nil
+        await voice.loadRecovery(in: scope, model: model)
+        XCTAssertNil(voice.recovery)
+        XCTAssertNil(voice.recoveryError)
+    }
+
+    @MainActor
     func testCarPlayAndPhoneKeepOneConnectionUntilBothScenesLeave() {
         let model = makeModel(store: InMemoryCredentialStore(record: nil), open: { _, _, _, _ in
             throw MockFault.unexpected
@@ -1429,6 +1473,13 @@ private final class InMemoryCredentialStore: RemoteCredentialStoring {
 
 private final class MockCandidateTransport: RemoteConnectionCandidate {
     var snapshotQueue: [RemoteSnapshot] = []
+    var onVoice: ((RemoteWorkspaceVoiceRequest) -> RemoteWorkspaceVoiceStatus)?
+
+    func workspaceVoice(_ request: RemoteWorkspaceVoiceRequest) async throws -> RemoteWorkspaceVoiceStatus {
+        guard let onVoice else { throw MockFault.unexpected }
+        return onVoice(request)
+    }
+
     var onConfirm: (@MainActor (UUID) throws -> Void)?
     var onUnpair: (() -> Void)?
     var onUnpairAsync: (() async throws -> Void)?
