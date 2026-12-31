@@ -1,6 +1,20 @@
 import RepoPromptRemoteProtocol
 import SwiftUI
 
+/// A Mac that supports saving calls does not necessarily have a call to resume.
+enum WorkspaceVoiceStartMode: Equatable {
+    case newCall(canSave: Bool)
+    case interrupted(RemoteWorkspaceVoiceRecovery)
+
+    init(workspaceID: UUID, supportsRecovery: Bool, recoveryWorkspaceID: UUID?, recovery: RemoteWorkspaceVoiceRecovery?) {
+        if supportsRecovery, recoveryWorkspaceID == workspaceID, let recovery {
+            self = .interrupted(recovery)
+        } else {
+            self = .newCall(canSave: supportsRecovery)
+        }
+    }
+}
+
 struct RemoteWorkspaceVoiceView: View {
     @Environment(RemoteSessionStore.self) private var sessionStore
     @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
@@ -8,7 +22,7 @@ struct RemoteWorkspaceVoiceView: View {
     @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
-    @State private var saveForRecovery = false
+    @Environment(\.scenePhase) private var scenePhase
 
     let selectedWorkspaceID: String?
 
@@ -36,9 +50,14 @@ struct RemoteWorkspaceVoiceView: View {
         return model.workspaceVoiceUnavailableReason(for: liveScope?.id)
     }
 
+    private var supportsRecovery: Bool {
+        sessionStore.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true
+    }
+
     private struct RecoveryQuery: Equatable {
         let workspaceID: UUID?
         let canQuery: Bool
+        let foreground: Bool
         let idle: Bool
     }
 
@@ -110,8 +129,13 @@ struct RemoteWorkspaceVoiceView: View {
         .font(.footnote)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .task(id: RecoveryQuery(workspaceID: liveScope?.id, canQuery: unavailableReason == nil, idle: !voice.isInCall && !voice.isEnding)) {
-            if !voice.isInCall, !voice.isEnding, let scope = liveScope {
+        .task(id: RecoveryQuery(
+            workspaceID: liveScope?.id,
+            canQuery: supportsRecovery && unavailableReason == nil,
+            foreground: scenePhase == .active,
+            idle: !voice.isInCall && !voice.isEnding
+        )) {
+            if scenePhase == .active, !voice.isInCall, !voice.isEnding, let scope = liveScope {
                 await voice.loadRecovery(in: scope, model: model)
             }
         }
@@ -138,13 +162,18 @@ struct RemoteWorkspaceVoiceView: View {
 
     private func startContent(message: String, title: String) -> some View {
         VStack(spacing: 12) {
-            Text(unavailableReason ?? message)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
             if let scope = liveScope, unavailableReason == nil {
-                if let recovery = voice.recovery, voice.recoveryWorkspaceID == scope.id {
-                    Text("Continue the interrupted conversation with fresh audio. Recovered calls are read-only.")
+                switch WorkspaceVoiceStartMode(
+                    workspaceID: scope.id,
+                    supportsRecovery: supportsRecovery,
+                    recoveryWorkspaceID: voice.recoveryWorkspaceID,
+                    recovery: voice.recovery
+                ) {
+                case let .interrupted(recovery):
+                    Text("Interrupted conversation")
+                        .font(.headline)
+                    Text("Last active \(recovery.updatedAt.formatted(.relative(presentation: .named))). Resume with fresh audio in read-only mode.")
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     Button("Resume") { voice.start(in: scope, model: model, resume: recovery.id) }
                         .buttonStyle(.borderedProminent)
@@ -153,43 +182,67 @@ struct RemoteWorkspaceVoiceView: View {
                         Task { await voice.dismissRecovery(in: scope, model: model) }
                     }
                     .disabled(voice.isEnding)
-                } else {
-                    if sessionStore.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true {
-                        Toggle("Recover interrupted conversation", isOn: $saveForRecovery)
-                        if saveForRecovery {
-                            Text("Recent voice text is saved on your Mac for up to 24 hours. Don’t say passwords or other sensitive information.")
-                                .foregroundStyle(.secondary)
-                        }
+                case let .newCall(canSave):
+                    Text(message)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    NewCallControls(title: title, canSave: canSave) { save in
+                        voice.start(in: scope, model: model, saveForRecovery: save)
                     }
-                    startButton(title, scope: scope)
+                    .id(scope.id)
+                    .disabled(voice.isEnding)
                 }
-                if let error = voice.recoveryError, voice.recoveryWorkspaceID == scope.id {
+                if supportsRecovery, let error = voice.recoveryError, voice.recoveryWorkspaceID == scope.id {
                     Text(error).foregroundStyle(.secondary)
                 }
+            } else {
+                Text(unavailableReason ?? message)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func startButton(_ title: String, scope: RemoteWorkspaceVoiceController.Scope) -> some View {
-        Button {
-            voice.start(in: scope, model: model, saveForRecovery: saveForRecovery)
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(Color.remoteWarmOrange, in: Circle())
-                Text(title)
-                    .font(.footnote.weight(.semibold))
+    /// Keep consent local to one start screen. Starting a call or switching workspaces resets it.
+    private struct NewCallControls: View {
+        let title: String
+        let canSave: Bool
+        let start: (Bool) -> Void
+        @State private var saveForRecovery = false
+
+        var body: some View {
+            Button {
+                start(canSave && saveForRecovery)
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(Color.remoteWarmOrange, in: Circle())
+                    Text(title)
+                        .font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 68)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            if canSave {
+                DisclosureGroup(saveForRecovery ? "Call options · Saving on" : "Call options") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Save this call for recovery", isOn: $saveForRecovery)
+                        Text("If the call drops, you can resume it. Your Mac keeps recent conversation text for up to 24 hours. Avoid sharing sensitive information.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 6)
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(voice.isEnding)
     }
 
     private var activityLabel: String {

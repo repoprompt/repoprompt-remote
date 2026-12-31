@@ -1,3 +1,4 @@
+import RepoPromptRemoteProtocol
 import XCTest
 @testable import RepoPromptRemote
 
@@ -35,5 +36,28 @@ final class WorkspaceVoiceGlanceStatusTests: XCTestCase {
         XCTAssertNil(updates.staleDateForUpdate(.connected, now: start + 11))
         XCTAssertEqual(updates.staleDateForUpdate(.connected, now: start + 12), start + 37)
         XCTAssertEqual(updates.staleDateForUpdate(.reconnecting, now: start + 13), start + 38)
+    }
+}
+
+final class WorkspaceVoiceStartModeTests: XCTestCase {
+    func testRecoverySupportAloneAlwaysStartsANewCall() {
+        let id = UUID()
+        XCTAssertEqual(WorkspaceVoiceStartMode(
+            workspaceID: id, supportsRecovery: true, recoveryWorkspaceID: id, recovery: nil
+        ), .newCall(canSave: true))
+    }
+
+    func testOnlyMatchingSavedConversationOffersResume() {
+        let id = UUID()
+        let saved = RemoteWorkspaceVoiceRecovery(id: UUID(), updatedAt: Date())
+        XCTAssertEqual(WorkspaceVoiceStartMode(
+            workspaceID: id, supportsRecovery: true, recoveryWorkspaceID: id, recovery: saved
+        ), .interrupted(saved))
+        XCTAssertEqual(WorkspaceVoiceStartMode(
+            workspaceID: UUID(), supportsRecovery: true, recoveryWorkspaceID: id, recovery: saved
+        ), .newCall(canSave: true))
+        XCTAssertEqual(WorkspaceVoiceStartMode(
+            workspaceID: id, supportsRecovery: false, recoveryWorkspaceID: id, recovery: saved
+        ), .newCall(canSave: false))
     }
 }
