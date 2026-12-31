@@ -2,6 +2,7 @@ import AppIntents
 import Foundation
 
 enum WorkspaceVoiceLaunch {
+    static let selectedWorkspaceKey = "RepoPromptRemote.selectedWorkspaceID"
     static let requestTimestampKey = "RepoPromptRemote.workspaceVoiceLaunchTimestamp"
 }
 

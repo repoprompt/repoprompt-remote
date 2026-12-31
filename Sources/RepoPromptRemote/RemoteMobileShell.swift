@@ -21,7 +21,7 @@ struct RemoteMobileShell: View {
     @State private var treeStateByWorkspace: [String: RemoteSessionTreeState] = [:]
     @State private var sidebarSearchQuery = ""
     @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
-    @AppStorage("RepoPromptRemote.selectedWorkspaceID") private var selectedWorkspaceID: String?
+    @AppStorage(WorkspaceVoiceLaunch.selectedWorkspaceKey) private var selectedWorkspaceID: String?
     @AppStorage(RemoteSessionSortOrder.storageKey) private var sessionSortOrder: RemoteSessionSortOrder = .attentionFirst
 
     private var usesSplitView: Bool { UIDevice.current.userInterfaceIdiom == .pad }

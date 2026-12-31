@@ -39,6 +39,13 @@ targets:
         UIBackgroundModes:
           - audio
         NSSupportsLiveActivities: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneConfigurationName: Workspace Voice
+                UISceneClassName: CPTemplateApplicationScene
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         RepoPromptSentryDSN: $(REPOPROMPT_SENTRY_DSN)
         RepoPromptWorkspaceVoiceAppGroup: $(REPOPROMPT_APP_GROUP)
         UISupportedInterfaceOrientations:
@@ -73,7 +80,9 @@ targets:
           - $(DWARF_DSYM_FOLDER_PATH)/WebRTC.framework.dSYM
     settings:
       base:
-        CODE_SIGN_ENTITLEMENTS: Sources/RepoPromptRemote/RepoPromptRemote.entitlements
+        REPOPROMPT_CARPLAY: "NO"
+        CARPLAY_SUFFIX_YES: .CarPlay
+        CODE_SIGN_ENTITLEMENTS: Sources/RepoPromptRemote/RepoPromptRemote$(CARPLAY_SUFFIX_$(REPOPROMPT_CARPLAY)).entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.repoprompt.remote
         INFOPLIST_KEY_CFBundleDisplayName: RepoPrompt Remote
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -81,7 +90,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
       configs:
         Release:
-          CODE_SIGN_ENTITLEMENTS: Sources/RepoPromptRemote/RepoPromptRemote.Release.entitlements
+          CODE_SIGN_ENTITLEMENTS: Sources/RepoPromptRemote/RepoPromptRemote.Release$(CARPLAY_SUFFIX_$(REPOPROMPT_CARPLAY)).entitlements
           PROVISIONING_PROFILE_SPECIFIER: $(REPOPROMPT_APP_PROFILE)
   RepoPromptRemoteWidget:
     type: app-extension

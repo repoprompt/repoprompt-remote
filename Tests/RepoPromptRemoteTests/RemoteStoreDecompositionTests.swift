@@ -1276,6 +1276,24 @@ final class RemoteStoreDecompositionTests: XCTestCase {
         XCTAssertTrue(presentedErrors.isEmpty)
     }
 
+    @MainActor
+    func testCarPlayAndPhoneKeepOneConnectionUntilBothScenesLeave() {
+        let model = makeModel(store: InMemoryCredentialStore(record: nil), open: { _, _, _, _ in
+            throw MockFault.unexpected
+        })
+        defer { model.disconnect() }
+        model.setSceneActive(false)
+        XCTAssertFalse(model.connectionSupervisor.shouldMaintainConnection)
+        model.setCarPlaySceneActive(true)
+        model.setSceneActive(false)
+        XCTAssertTrue(model.connectionSupervisor.shouldMaintainConnection)
+        model.setSceneActive(true)
+        model.setCarPlaySceneActive(false)
+        XCTAssertTrue(model.connectionSupervisor.shouldMaintainConnection)
+        model.setSceneActive(false)
+        XCTAssertFalse(model.connectionSupervisor.shouldMaintainConnection)
+    }
+
     // MARK: - Helpers
 
     @MainActor

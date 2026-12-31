@@ -2,7 +2,9 @@ import SwiftUI
 
 @main
 struct RepoPromptRemoteApp: App {
-    @StateObject private var model = RemoteAppModel()
+    // Either scene can launch first. Both must use one pairing, gateway and voice peer.
+    @MainActor static let sharedModel = RemoteAppModel()
+    @StateObject private var model = RepoPromptRemoteApp.sharedModel
     @StateObject private var voice = RemoteWorkspaceVoiceController.shared
     @UIApplicationDelegateAdaptor(RemoteNotificationDelegate.self) private var notificationDelegate
 
@@ -55,7 +57,7 @@ private struct RemoteAppSceneRoot: View {
                     voice.requestLaunch()
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase, initial: true) { _, phase in
                 model.setSceneActive(phase != .background)
                 if phase == .active { voice.retryLiveActivityIfNeeded() }
             }

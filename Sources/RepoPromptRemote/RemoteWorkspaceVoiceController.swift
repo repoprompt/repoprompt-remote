@@ -85,7 +85,10 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     private let pendingEnds = RemoteWorkspaceVoicePendingEnds()
 
     private weak var model: RemoteAppModel?
-    private var activeCallID: UUID?
+    private(set) var activeCallID: UUID? {
+        didSet { if activeCallID == nil { isCarPlayCall = false } }
+    }
+    private var isCarPlayCall = false
     private var operation: Task<Void, Never>?
     private var peer: RemoteWorkspaceVoicePeer?
     private var liveActivity: Activity<WorkspaceVoiceActivityAttributes>?
@@ -136,6 +139,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         }
         observe(UIApplication.didEnterBackgroundNotification) { voice, _ in
             voice.stopPrompt()
+            guard !voice.isCarPlayCall else { return }
             voice.initialConversationRequested = false
             if voice.audioMode != .conversation { voice.lastReadyContact = nil }
         }
@@ -225,14 +229,17 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         }
     }
 
-    func start(in scope: Scope, model: RemoteAppModel, saveForRecovery: Bool = false, resume: UUID? = nil) {
+    func start(
+        in scope: Scope, model: RemoteAppModel, saveForRecovery: Bool = false,
+        resume: UUID? = nil, carPlayCallID: UUID? = nil
+    ) {
         guard !isInCall, !isEnding else { return }
         if let reason = model.workspaceVoiceUnavailableReason(for: scope.id) {
             phase = .failed(reason)
             return
         }
 
-        let callID = UUID()
+        let callID = carPlayCallID ?? UUID()
         let supportsRecovery = model.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true
         guard resume == nil || supportsRecovery else { return }
         activeSupportsRecovery = supportsRecovery && (saveForRecovery || resume != nil)
@@ -240,6 +247,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
         activeDeviceID = deviceID
         self.scope = scope
         self.model = model
+        isCarPlayCall = carPlayCallID != nil
         activeCallID = callID
         phase = .connecting
         transcript = []
@@ -313,7 +321,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     private func beginConversation(with peer: RemoteWorkspaceVoicePeer) {
         initialConversationRequested = false
         let rtc = RTCAudioSession.sharedInstance()
-        guard !audioBlocked, UIApplication.shared.applicationState == .active,
+        guard !audioBlocked, isCarPlayCall || UIApplication.shared.applicationState == .active,
               rtc.session.promptStyle != .none, !rtc.isActive else {
             audioMessage = "Audio isn’t available yet. Try Resume when it’s free."
             return
@@ -376,6 +384,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     }
 
     private func checkForUpdate(in model: RemoteAppModel, scope: Scope) {
+        guard !isCarPlayCall else { return }
         let chat = model.snapshot?.sessions.first { chat in
             chat.sessionID == workingChatID && UUID(uuidString: chat.workspaceID) == scope.id
         }
@@ -471,7 +480,11 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
     ) async throws {
         guard model.pairingCoordinator.storedCredential?.deviceID == deviceID
         else { throw RemoteWorkspaceVoiceConnectionError.macUnavailable }
-        guard await AVAudioApplication.requestRecordPermission() else {
+        if isCarPlayCall {
+            guard AVAudioApplication.shared.recordPermission == .granted else {
+                throw RemoteWorkspaceVoiceConnectionError.microphoneDenied
+            }
+        } else if !(await AVAudioApplication.requestRecordPermission()) {
             throw RemoteWorkspaceVoiceConnectionError.microphoneDenied
         }
         try Task.checkCancellation()
@@ -492,7 +505,7 @@ final class RemoteWorkspaceVoiceController: ObservableObject {
             guard let self, activeCallID == callID, audioMode == .conversation else { return }
             pause(message: "iOS couldn’t start voice audio. Resume when audio is available.")
         }
-        let offer = try await peer.makeOffer()
+        let offer = try await peer.makeOffer(carPlay: isCarPlayCall)
         try Task.checkCancellation()
         guard model.pairingCoordinator.storedCredential?.deviceID == deviceID
         else { throw RemoteWorkspaceVoiceConnectionError.macUnavailable }
@@ -680,10 +693,6 @@ private final class RemoteWorkspaceVoicePeer: NSObject, RTCDataChannelDelegate, 
         let session = RTCAudioSession.sharedInstance()
         session.useManualAudio = true
         session.isAudioEnabled = false
-        let audio = RTCAudioSessionConfiguration.webRTC()
-        audio.mode = AVAudioSession.Mode.voiceChat.rawValue
-        audio.categoryOptions.insert(.defaultToSpeaker)
-        RTCAudioSessionConfiguration.setWebRTC(audio)
         return RTCPeerConnectionFactory()
     }()
 
@@ -740,11 +749,21 @@ private final class RemoteWorkspaceVoicePeer: NSObject, RTCDataChannelDelegate, 
         DispatchQueue.main.async { [weak self] in self?.onAudioFailure?() }
     }
 
-    func makeOffer() async throws -> String {
+    func makeOffer(carPlay: Bool) async throws -> String {
         let configuration = RTCConfiguration()
         configuration.sdpSemantics = .unifiedPlan
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         let factory = Self.factory
+        // Configure every call so a CarPlay audio route never leaks into a later phone call.
+        let audio = RTCAudioSessionConfiguration()
+        audio.category = AVAudioSession.Category.playAndRecord.rawValue
+        audio.mode = (carPlay ? AVAudioSession.Mode.default : .voiceChat).rawValue
+        if carPlay {
+            audio.categoryOptions = []
+        } else {
+            audio.categoryOptions.insert(.defaultToSpeaker)
+        }
+        RTCAudioSessionConfiguration.setWebRTC(audio)
         guard let peer = factory.peerConnection(with: configuration, constraints: constraints, delegate: self) else {
             throw RemoteWorkspaceVoiceConnectionError.peerUnavailable
         }
