@@ -341,8 +341,17 @@ final class RemoteAppModel: ObservableObject {
         })
     }
 
+    private var phoneSceneActive = false
+    private var carPlaySceneActive = false
+
     func setSceneActive(_ active: Bool) {
-        connectionSupervisor.setSceneActive(active)
+        phoneSceneActive = active
+        connectionSupervisor.setSceneActive(phoneSceneActive || carPlaySceneActive)
+    }
+
+    func setCarPlaySceneActive(_ active: Bool) {
+        carPlaySceneActive = active
+        connectionSupervisor.setSceneActive(phoneSceneActive || carPlaySceneActive)
     }
 
     func setVoiceConnectionNeeded(_ needed: Bool) {

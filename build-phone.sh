@@ -27,4 +27,11 @@ if [[ -n "${REPOPROMPT_SENTRY_DSN:-}" ]]; then
   build_args+=("REPOPROMPT_SENTRY_DSN=$REPOPROMPT_SENTRY_DSN")
 fi
 
+if [[ "${REPOPROMPT_CARPLAY:-NO}" == YES ]]; then
+  build_args+=("REPOPROMPT_CARPLAY=YES")
+fi
+if [[ "${ALLOW_PROVISIONING_UPDATES:-NO}" == YES ]]; then
+  build_args+=(-allowProvisioningUpdates)
+fi
+
 xcodebuild "${build_args[@]}" build

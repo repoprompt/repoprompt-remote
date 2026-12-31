@@ -1,6 +1,25 @@
 import RepoPromptRemoteProtocol
 import SwiftUI
 
+/// Only a completed lookup for this workspace can supply the toggle's recovery ID.
+struct WorkspaceVoiceStartMode: Equatable {
+    let recovery: RemoteWorkspaceVoiceRecovery?
+
+    init(workspaceID: UUID, supportsRecovery: Bool, recoveryWorkspaceID: UUID?, recovery: RemoteWorkspaceVoiceRecovery?) {
+        self.recovery = supportsRecovery && recoveryWorkspaceID == workspaceID ? recovery : nil
+    }
+
+    enum Action: Equatable {
+        case start
+        case resume(UUID)
+    }
+
+    func action(recover: Bool) -> Action {
+        guard let recovery else { return .start }
+        return recover ? .resume(recovery.id) : .start
+    }
+}
+
 struct RemoteWorkspaceVoiceView: View {
     @Environment(RemoteSessionStore.self) private var sessionStore
     @Environment(RemoteConnectionSupervisor.self) private var connectionSupervisor
@@ -8,7 +27,9 @@ struct RemoteWorkspaceVoiceView: View {
     @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
+    @State private var checkedQuery: RecoveryQuery?
     let selectedWorkspaceID: String?
 
     /// Resolves the active voice scope reactively from `sessionStore` so reconnects,
@@ -33,6 +54,17 @@ struct RemoteWorkspaceVoiceView: View {
         _ = sessionStore.workspaces
         _ = sessionStore.agentCatalogMetadata
         return model.workspaceVoiceUnavailableReason(for: liveScope?.id)
+    }
+
+    private var supportsRecovery: Bool {
+        sessionStore.agentCatalogMetadata?.supportsWorkspaceVoiceRecovery == true
+    }
+
+    private struct RecoveryQuery: Equatable {
+        let workspaceID: UUID?
+        let canQuery: Bool
+        let foreground: Bool
+        let idle: Bool
     }
 
     var body: some View {
@@ -76,15 +108,17 @@ struct RemoteWorkspaceVoiceView: View {
             case .connected:
                 liveContent
                 HStack(spacing: 8) {
+                    let talking = voice.audioMode == .conversation
                     Button {
-                        voice.toggleMute()
+                        if talking { voice.pause() } else { voice.resume() }
                     } label: {
-                        Image(systemName: voice.isMuted ? "mic.slash.fill" : "mic.fill")
+                        Label(talking ? "Pause" : "Resume", systemImage: talking ? "pause.fill" : "mic.fill")
                             .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 70, minHeight: 44)
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel(voice.isMuted ? "Unmute microphone" : "Mute microphone")
+                    .disabled(!talking && voice.audioBlocked)
+                    .accessibilityHint(talking ? "Releases the microphone and pauses conversation" : "Turns the microphone back on")
                     endButton("End")
                 }
                 .padding(.horizontal, 12)
@@ -101,6 +135,23 @@ struct RemoteWorkspaceVoiceView: View {
         .font(.footnote)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .task(id: recoveryQuery) {
+            let query = recoveryQuery
+            checkedQuery = nil
+            guard query.foreground, query.idle, query.canQuery, let scope = liveScope else { return }
+            await voice.loadRecovery(in: scope, model: model)
+            guard !Task.isCancelled, query == recoveryQuery else { return }
+            checkedQuery = query
+        }
+    }
+
+    private var recoveryQuery: RecoveryQuery {
+        RecoveryQuery(
+            workspaceID: liveScope?.id,
+            canQuery: supportsRecovery && unavailableReason == nil,
+            foreground: scenePhase == .active,
+            idle: !voice.isInCall && !voice.isEnding
+        )
     }
 
     private var header: some View {
@@ -124,43 +175,84 @@ struct RemoteWorkspaceVoiceView: View {
 
     private func startContent(message: String, title: String) -> some View {
         VStack(spacing: 12) {
-            Text(unavailableReason ?? message)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
             if let scope = liveScope, unavailableReason == nil {
-                startButton(title, scope: scope)
+                let mode = WorkspaceVoiceStartMode(
+                    workspaceID: scope.id,
+                    supportsRecovery: supportsRecovery,
+                    recoveryWorkspaceID: voice.recoveryWorkspaceID,
+                    recovery: checkedQuery == recoveryQuery ? voice.recovery : nil
+                )
+                CallControls(scope: scope, mode: mode, message: message, title: title)
+                    .id(scope.id)
+                    .id(mode.recovery?.id)
+                    .disabled(voice.isEnding)
+                if checkedQuery == recoveryQuery, let error = voice.recoveryError, voice.recoveryWorkspaceID == scope.id {
+                    Text(error).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(unavailableReason ?? message)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func startButton(_ title: String, scope: RemoteWorkspaceVoiceController.Scope) -> some View {
-        Button {
-            voice.start(in: scope, model: model)
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(Color.remoteWarmOrange, in: Circle())
-                Text(title)
-                    .font(.footnote.weight(.semibold))
+    private struct CallControls: View {
+        @EnvironmentObject private var model: RemoteAppModel
+        @EnvironmentObject private var voice: RemoteWorkspaceVoiceController
+        let scope: RemoteWorkspaceVoiceController.Scope
+        let mode: WorkspaceVoiceStartMode
+        let message: String
+        let title: String
+        @State private var recover = false
+
+        var body: some View {
+            if let recovery = mode.recovery {
+                Toggle("Continue previous conversation", isOn: $recover)
+                Text("Last active \(recovery.updatedAt.formatted(.relative(presentation: .named))).")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else {
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .contentShape(Rectangle())
+            startButton
         }
-        .buttonStyle(.plain)
-        .disabled(voice.isEnding)
+
+        private var startButton: some View {
+            Button {
+                switch mode.action(recover: recover) {
+                case .start: voice.start(in: scope, model: model)
+                case let .resume(id): voice.start(in: scope, model: model, resume: id)
+                }
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(Color.remoteWarmOrange, in: Circle())
+                    Text(recover ? "Continue voice" : title)
+                        .font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 68)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var activityLabel: String {
-        if let activity = voice.activity, activity != .listening {
-            return activity.displayLabel
+        switch voice.audioMode {
+        case .standby: "Standby · Microphone off"
+        case .announcement: "Playing an update · Microphone off"
+        case .conversation: voice.activity?.displayLabel ?? "Voice connected"
         }
-        return voice.isMuted ? "Microphone muted" : voice.activity?.displayLabel ?? "Voice connected"
     }
 
     private var workingChatLabel: String? {
@@ -196,6 +288,11 @@ struct RemoteWorkspaceVoiceView: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
+                        if let message = voice.audioMessage {
+                            Text(message)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.secondary)
+                        }
                         if let workingChatLabel {
                             Text(workingChatLabel)
                                 .font(.footnote)

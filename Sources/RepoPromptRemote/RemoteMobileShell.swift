@@ -21,18 +21,13 @@ struct RemoteMobileShell: View {
     @State private var treeStateByWorkspace: [String: RemoteSessionTreeState] = [:]
     @State private var sidebarSearchQuery = ""
     @AccessibilityFocusState(for: .voiceOver) private var drawerFocus: RemoteDrawerFocus?
-    @AppStorage("RepoPromptRemote.selectedWorkspaceID") private var selectedWorkspaceID: String?
+    @AppStorage(WorkspaceVoiceLaunch.selectedWorkspaceKey) private var selectedWorkspaceID: String?
     @AppStorage(RemoteSessionSortOrder.storageKey) private var sessionSortOrder: RemoteSessionSortOrder = .attentionFirst
 
     private var usesSplitView: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var selectedWorkspace: RemoteWorkspaceSummary? {
         navigation.selectedWorkspace(in: sessionStore, selectedWorkspaceID: selectedWorkspaceID)
-    }
-
-    private var voiceWidgetSelection: WorkspaceVoiceWidgetSelection? {
-        guard sessionStore.snapshot != nil else { return nil }
-        return .init(workspaceName: selectedWorkspace?.name)
     }
 
     private var chats: [RemoteChatListItem] {
@@ -150,9 +145,6 @@ struct RemoteMobileShell: View {
             sidebarSearchQuery = ""
             navigation.reconcileWorkflowLaunch(hasSelectedWorkspace: workspaceID != nil)
             model.selectHistoryWorkspace(workspaceID)
-        }
-        .onChange(of: voiceWidgetSelection, initial: true) { _, selection in
-            selection?.publishToWidget()
         }
         .onChange(of: history?.entries) { _, _ in
             synchronizeSelection()

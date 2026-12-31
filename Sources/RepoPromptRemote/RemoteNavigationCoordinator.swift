@@ -436,6 +436,6 @@ final class RemoteNavigationCoordinator {
               let scope = resolvedVoiceScope(voice: voice, selectedWorkspace: selectedWorkspace),
               model.workspaceVoiceUnavailableReason(for: scope.id) == nil
         else { return }
-        voice.start(in: scope, model: model)
+        voice.start(in: scope, model: model, offerContinuation: true)
     }
 }

@@ -1,14 +1,23 @@
 import SwiftUI
-import WidgetKit
 
 @main
 struct RepoPromptRemoteApp: App {
-    @StateObject private var model = RemoteAppModel()
-    @StateObject private var voice = RemoteWorkspaceVoiceController()
+    // Either scene can launch first. Both must use one pairing, gateway and voice peer.
+    @MainActor static let sharedModel = RemoteAppModel()
+    @StateObject private var model = RepoPromptRemoteApp.sharedModel
+    @StateObject private var voice = RemoteWorkspaceVoiceController.shared
     @UIApplicationDelegateAdaptor(RemoteNotificationDelegate.self) private var notificationDelegate
 
     init() {
         RemotePairingTelemetry.start()
+        RemoteWorkspaceVoiceController.clearOrphanedActivities()
+        Task.detached(priority: .utility) {
+            // The launcher no longer needs workspace names in the shared container.
+            if let group = Bundle.main.object(forInfoDictionaryKey: "RepoPromptWorkspaceVoiceAppGroup") as? String,
+               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
+                try? FileManager.default.removeItem(at: container.appendingPathComponent("start-voice-workspace.txt"))
+            }
+        }
     }
 
     var body: some Scene {
@@ -48,23 +57,12 @@ private struct RemoteAppSceneRoot: View {
                     voice.requestLaunch()
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase, initial: true) { _, phase in
                 model.setSceneActive(phase != .background)
+                if phase == .active { voice.retryLiveActivityIfNeeded() }
             }
             .onChange(of: model.connectionState) { _, state in
                 if state == .unpaired { voice.end() }
             }
-            .onChange(of: model.isPaired, initial: true) { _, isPaired in
-                if !isPaired { WorkspaceVoiceWidgetSelection(workspaceName: nil).publishToWidget() }
-            }
-    }
-}
-
-extension WorkspaceVoiceWidgetSelection {
-    func publishToWidget() {
-        saveIfChangedInBackground { didChange in
-            guard didChange else { return }
-            WidgetCenter.shared.reloadTimelines(ofKind: Self.kind)
-        }
     }
 }

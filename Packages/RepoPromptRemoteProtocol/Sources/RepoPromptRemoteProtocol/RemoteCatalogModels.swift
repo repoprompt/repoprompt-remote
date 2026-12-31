@@ -86,6 +86,7 @@ public struct RemoteCatalogMetadata: Codable, Sendable, Equatable {
     public let supportsSessionConfiguration: Bool
     public let supportsAttachments: Bool?
     public let supportsWorkspaceVoice: Bool?
+    public let supportsWorkspaceVoiceRecovery: Bool?
 
     public init(
         defaultAgentID: String? = nil,
@@ -94,7 +95,8 @@ public struct RemoteCatalogMetadata: Codable, Sendable, Equatable {
         supportsStartSelection: Bool = false,
         supportsSessionConfiguration: Bool = false,
         supportsAttachments: Bool? = nil,
-        supportsWorkspaceVoice: Bool? = nil
+        supportsWorkspaceVoice: Bool? = nil,
+        supportsWorkspaceVoiceRecovery: Bool? = nil
     ) {
         self.defaultAgentID = defaultAgentID
         self.defaultSelection = defaultSelection
@@ -103,6 +105,7 @@ public struct RemoteCatalogMetadata: Codable, Sendable, Equatable {
         self.supportsSessionConfiguration = supportsSessionConfiguration
         self.supportsAttachments = supportsAttachments
         self.supportsWorkspaceVoice = supportsWorkspaceVoice
+        self.supportsWorkspaceVoiceRecovery = supportsWorkspaceVoiceRecovery
     }
 }
 
